@@ -31,6 +31,7 @@ class Maljani_GraphQL_Auth {
             'register_my_notifications_query',
             'register_agency_dashboard_query',
             'register_agent_display_settings',
+            'register_insurer_portal_graphql',
         ];
         foreach ($registrations as $method) {
             add_action('graphql_register_types', function () use ($method) {
@@ -761,11 +762,16 @@ class Maljani_GraphQL_Auth {
             'description' => 'A policy sale record',
             'fields' => [
                 'id'            => ['type' => 'Int',    'description' => 'Sale row ID'],
+                'referenceNumber' => ['type' => 'String', 'description' => 'System-generated client reference number (e.g. REF-000123)'],
                 'policyId'      => ['type' => 'Int',    'description' => 'WordPress post ID of the policy'],
                 'policyTitle'   => ['type' => 'String', 'description' => 'Title of the policy plan'],
+                'policyInsurerId' => ['type' => 'Int',  'description' => 'Linked insurer_profile post ID'],
                 'policyInsurerName' => ['type' => 'String', 'description' => 'Underwriting insurer display name'],
                 'policyInsurerLogo' => ['type' => 'String', 'description' => 'Underwriting insurer logo URL'],
-                'policyNumber'  => ['type' => 'String', 'description' => 'Generated policy number'],
+                'policyInsurerPortalUrl' => ['type' => 'String', 'description' => 'Direct URL to insurer data entry portal (staff/agents only)'],
+                'policyInsurerPortalUsername' => ['type' => 'String', 'description' => 'Optional portal login email or agent code (staff/agents only)'],
+                'policyInsurerPortalNotes' => ['type' => 'String', 'description' => 'Navigation steps or login hints for insurer portal (staff/agents only)'],
+                'policyNumber'  => ['type' => 'String', 'description' => 'Official policy number issued by the insurer (empty until issued)'],
                 'region'        => ['type' => 'String', 'description' => 'Travel destination region'],
                 'premium'       => ['type' => 'Float',  'description' => 'Daily premium rate'],
                 'days'          => ['type' => 'Int',    'description' => 'Trip duration in days'],
@@ -798,6 +804,9 @@ class Maljani_GraphQL_Auth {
                 'serviceFeeAmount'        => ['type' => 'Float',  'description' => 'Service fee charged'],
                 'maljaniCommissionAmount' => ['type' => 'Float',  'description' => 'Platform commission'],
                 'netToInsurer'            => ['type' => 'Float',  'description' => 'Net amount to insurer'],
+                'paymentReference'        => ['type' => 'String', 'description' => 'PesaPal / customer payment tracking reference'],
+                'insurerPaymentStatus'    => ['type' => 'String', 'description' => 'Status of settlement to insurer'],
+                'insurerPaymentReference' => ['type' => 'String', 'description' => 'Reference for settlement to insurer'],
                 'policyDocumentUrl'       => ['type' => 'String', 'description' => 'External link or storage URL to policy document'],
             ],
         ]);
@@ -812,12 +821,21 @@ class Maljani_GraphQL_Auth {
                     throw new \GraphQL\Error\UserError('You must be logged in to view your policies.');
                 }
 
+                $current_user = wp_get_current_user();
+                $roles = (array) $current_user->roles;
+                $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies');
+                $can_see_portal = $is_staff || in_array('agent', $roles, true);
+
                 global $wpdb;
                 $table = $wpdb->prefix . 'policy_sale';
-                $results = $wpdb->get_results($wpdb->prepare(
-                    "SELECT * FROM {$table} WHERE agent_id = %d ORDER BY created_at DESC",
-                    $user_id
-                ));
+                if ($is_staff) {
+                    $results = $wpdb->get_results("SELECT * FROM {$table} ORDER BY created_at DESC LIMIT 500");
+                } else {
+                    $results = $wpdb->get_results($wpdb->prepare(
+                        "SELECT * FROM {$table} WHERE agent_id = %d ORDER BY created_at DESC",
+                        $user_id
+                    ));
+                }
 
                 if (!$results) return [];
 
@@ -827,6 +845,9 @@ class Maljani_GraphQL_Auth {
                     $insurer_id = (int) get_post_meta($policy_id, '_policy_insurer', true);
                     $insurer_name = '';
                     $insurer_logo = '';
+                    $insurer_portal_url = '';
+                    $insurer_portal_username = '';
+                    $insurer_portal_notes = '';
                     if ($insurer_id > 0) {
                         $insurer_name = (string) get_post_meta($insurer_id, '_insurer_name', true);
                         if ($insurer_name === '') {
@@ -843,14 +864,24 @@ class Maljani_GraphQL_Auth {
                         if ($insurer_logo === '') {
                             $insurer_logo = (string) get_post_meta($insurer_id, '_insurer_logo', true);
                         }
+                        if ($can_see_portal) {
+                            $insurer_portal_url = (string) get_post_meta($insurer_id, '_insurer_data_entry_url', true);
+                            $insurer_portal_username = (string) get_post_meta($insurer_id, '_insurer_portal_username', true);
+                            $insurer_portal_notes = (string) get_post_meta($insurer_id, '_insurer_portal_notes', true);
+                        }
                     }
 
                     $sales[] = [
                         'id'            => (int) $row->id,
+                        'referenceNumber' => sprintf('REF-%06d', (int) $row->id),
                         'policyId'      => $policy_id,
                         'policyTitle'   => get_the_title($policy_id),
+                        'policyInsurerId' => $insurer_id,
                         'policyInsurerName' => $insurer_name,
                         'policyInsurerLogo' => $insurer_logo,
+                        'policyInsurerPortalUrl' => $insurer_portal_url !== '' ? $insurer_portal_url : null,
+                        'policyInsurerPortalUsername' => $insurer_portal_username !== '' ? $insurer_portal_username : null,
+                        'policyInsurerPortalNotes' => $insurer_portal_notes !== '' ? $insurer_portal_notes : null,
                         'policyNumber'  => $row->policy_number,
                         'region'        => $row->region,
                         'premium'       => (float) $row->premium,
@@ -884,6 +915,9 @@ class Maljani_GraphQL_Auth {
                         'serviceFeeAmount'        => (float) ($row->service_fee_amount ?? 0),
                         'maljaniCommissionAmount' => (float) ($row->maljani_commission_amount ?? 0),
                         'netToInsurer'            => (float) ($row->net_to_insurer ?? 0),
+                        'paymentReference'        => (string) ($row->payment_reference ?? ''),
+                        'insurerPaymentStatus'    => (string) ($row->insurer_payment_status ?? 'not_due'),
+                        'insurerPaymentReference' => (string) ($row->insurer_payment_reference ?? ''),
                         'policyDocumentUrl'       => (string) ($wpdb->get_var($wpdb->prepare(
                             "SELECT file_path FROM {$wpdb->prefix}maljani_documents WHERE policy_id = %d AND type = 'policy_doc' ORDER BY id DESC LIMIT 1",
                             $row->id
@@ -921,9 +955,12 @@ class Maljani_GraphQL_Auth {
                 'policyStatus'      => ['type' => 'String', 'description' => 'Updated policy status'],
             ],
             'outputFields' => [
-                'saleId'      => ['type' => 'Int'],
-                'amountPaid'  => ['type' => 'Float'],
-                'success'     => ['type' => 'Boolean'],
+                'saleId'            => ['type' => 'Int'],
+                'amountPaid'        => ['type' => 'Float'],
+                'policyNumber'      => ['type' => 'String'],
+                'policyDocumentUrl' => ['type' => 'String'],
+                'policyStatus'      => ['type' => 'String'],
+                'success'           => ['type' => 'Boolean'],
             ],
             'mutateAndGetPayload' => function ($input) {
                 $user_id = get_current_user_id();
@@ -981,9 +1018,15 @@ class Maljani_GraphQL_Auth {
                     $update['policy_number'] = sanitize_text_field($input['policyNumber']);
                 }
 
-                // Allow updating policy status
-                if ($is_admin && !empty($input['policyStatus'])) {
-                    $update['policy_status'] = sanitize_text_field($input['policyStatus']);
+                // Allow updating policy status (admins or authorized agents updating workflow)
+                if (!empty($input['policyStatus'])) {
+                    $requested_status = sanitize_text_field($input['policyStatus']);
+                    $allowed_statuses = ['unconfirmed', 'pending_review', 'submitted_to_insurer', 'approved', 'verification_ready', 'active', 'cancelled', 'archived'];
+                    if (in_array($requested_status, $allowed_statuses, true)) {
+                        if ($is_admin || in_array($requested_status, ['pending_review', 'submitted_to_insurer', 'approved'], true)) {
+                            $update['policy_status'] = $requested_status;
+                        }
+                    }
                 }
 
                 // Handle external policy document URL (Google Storage / Drive link)
@@ -1073,10 +1116,20 @@ class Maljani_GraphQL_Auth {
                     $wpdb->update($table, $update, ['id' => $sale_id]);
                 }
 
+                $final_doc_url = isset($input['policyDocumentUrl'])
+                    ? esc_url_raw(trim($input['policyDocumentUrl']))
+                    : (string) ($wpdb->get_var($wpdb->prepare(
+                        "SELECT file_path FROM {$wpdb->prefix}maljani_documents WHERE policy_id = %d AND type = 'policy_doc' ORDER BY id DESC LIMIT 1",
+                        $sale_id
+                    )) ?: '');
+
                 return [
-                    'saleId'     => $sale_id,
-                    'amountPaid' => (float) $amount_paid,
-                    'success'    => true,
+                    'saleId'            => $sale_id,
+                    'amountPaid'        => (float) $amount_paid,
+                    'policyNumber'      => $update['policy_number'] ?? (string) $sale->policy_number,
+                    'policyDocumentUrl' => $final_doc_url,
+                    'policyStatus'      => $update['policy_status'] ?? (string) $sale->policy_status,
+                    'success'           => true,
                 ];
             }
         ]);
@@ -1576,11 +1629,16 @@ class Maljani_GraphQL_Auth {
                     'createdAt'      => $agency->created_at ?: '',
                 ] : null;
 
-                // All sales for this agent
-                $sales = $wpdb->get_results($wpdb->prepare(
-                    "SELECT * FROM {$sale_table} WHERE agent_id = %d ORDER BY created_at DESC",
-                    $user_id
-                ));
+                // All sales for this agent (or all sales for admin/operations staff)
+                $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies');
+                if ($is_staff) {
+                    $sales = $wpdb->get_results("SELECT * FROM {$sale_table} ORDER BY created_at DESC LIMIT 500");
+                } else {
+                    $sales = $wpdb->get_results($wpdb->prepare(
+                        "SELECT * FROM {$sale_table} WHERE agent_id = %d ORDER BY created_at DESC",
+                        $user_id
+                    ));
+                }
 
                 // === KPI Stats ===
                 $total = count($sales);
@@ -1809,6 +1867,178 @@ class Maljani_GraphQL_Auth {
                     'additionalFeeValue'  => (float) $fee_value,
                     'receiptIssuerName'   => $issuer,
                     'showProcessedByTick' => $show_processed,
+                ];
+            },
+        ]);
+    }
+
+    /**
+     * Register Insurer Portal configuration fields, query, and admin update mutation.
+     * Supports portalUrl (_insurer_data_entry_url) and portalNotes (_insurer_portal_notes).
+     */
+    public function register_insurer_portal_graphql() {
+        if (!function_exists('register_graphql_object_type') || !function_exists('register_graphql_field') || !function_exists('register_graphql_mutation')) {
+            return;
+        }
+
+        $can_read_portal = function () {
+            $user = wp_get_current_user();
+            if (!$user || !$user->ID) return false;
+            $roles = (array) $user->roles;
+            return current_user_can('manage_options')
+                || current_user_can('edit_maljani_policies')
+                || in_array('agent', $roles, true);
+        };
+
+        // Expose portalUrl and portalNotes on the Insurer CPT GraphQL type (staff/agents only)
+        register_graphql_field('Insurer', 'portalUrl', [
+            'type'        => 'String',
+            'description' => 'Direct URL to insurer policy-entry portal (agents/staff only)',
+            'resolve'     => function ($post) use ($can_read_portal) {
+                if (!$can_read_portal()) return null;
+                $url = (string) get_post_meta($post->databaseId, '_insurer_data_entry_url', true);
+                return $url !== '' ? $url : null;
+            },
+        ]);
+
+        register_graphql_field('Insurer', 'portalUsername', [
+            'type'        => 'String',
+            'description' => 'Optional portal login username or agent code (agents/staff only)',
+            'resolve'     => function ($post) use ($can_read_portal) {
+                if (!$can_read_portal()) return null;
+                $username = (string) get_post_meta($post->databaseId, '_insurer_portal_username', true);
+                return $username !== '' ? $username : null;
+            },
+        ]);
+
+        register_graphql_field('Insurer', 'portalNotes', [
+            'type'        => 'String',
+            'description' => 'Optional portal login hints or navigation steps (agents/staff only)',
+            'resolve'     => function ($post) use ($can_read_portal) {
+                if (!$can_read_portal()) return null;
+                $notes = (string) get_post_meta($post->databaseId, '_insurer_portal_notes', true);
+                return $notes !== '' ? $notes : null;
+            },
+        ]);
+
+        register_graphql_object_type('MaljaniInsurerPortalConfig', [
+            'description' => 'Insurer portal configuration for CRM fulfillment',
+            'fields' => [
+                'id'          => ['type' => 'Int'],
+                'name'        => ['type' => 'String'],
+                'logoUrl'     => ['type' => 'String'],
+                'website'        => ['type' => 'String'],
+                'portalUrl'      => ['type' => 'String'],
+                'portalUsername' => ['type' => 'String'],
+                'portalNotes'    => ['type' => 'String'],
+            ],
+        ]);
+
+        register_graphql_field('RootQuery', 'maljaniInsurers', [
+            'type'        => ['list_of' => 'MaljaniInsurerPortalConfig'],
+            'description' => 'List insurers with portal URL and notes for CRM fulfillment',
+            'resolve'     => function () use ($can_read_portal) {
+                if (!$can_read_portal()) {
+                    throw new \GraphQL\Error\UserError('Agent or administrator access required.');
+                }
+
+                $posts = get_posts([
+                    'post_type'      => 'insurer_profile',
+                    'post_status'    => 'publish',
+                    'posts_per_page' => 200,
+                    'orderby'        => 'title',
+                    'order'          => 'ASC',
+                ]);
+
+                $items = [];
+                foreach ($posts as $p) {
+                    $name = (string) get_post_meta($p->ID, '_insurer_name', true);
+                    if ($name === '') $name = $p->post_title;
+
+                    $logo_id = (int) get_post_meta($p->ID, '_insurer_logo_id', true);
+                    $logo_url = $logo_id > 0 ? (string) wp_get_attachment_url($logo_id) : (string) get_post_meta($p->ID, '_insurer_logo', true);
+                    $portal_url = (string) get_post_meta($p->ID, '_insurer_data_entry_url', true);
+                    $portal_username = (string) get_post_meta($p->ID, '_insurer_portal_username', true);
+                    $portal_notes = (string) get_post_meta($p->ID, '_insurer_portal_notes', true);
+
+                    $items[] = [
+                        'id'             => (int) $p->ID,
+                        'name'           => $name,
+                        'logoUrl'        => $logo_url ?: null,
+                        'website'        => (string) get_post_meta($p->ID, '_insurer_website', true) ?: null,
+                        'portalUrl'      => $portal_url !== '' ? $portal_url : null,
+                        'portalUsername' => $portal_username !== '' ? $portal_username : null,
+                        'portalNotes'    => $portal_notes !== '' ? $portal_notes : null,
+                    ];
+                }
+                return $items;
+            },
+        ]);
+
+        register_graphql_mutation('maljaniUpdateInsurerPortal', [
+            'inputFields' => [
+                'insurerId'      => ['type' => ['non_null' => 'Int'], 'description' => 'WordPress post ID of the insurer_profile'],
+                'portalUrl'      => ['type' => 'String', 'description' => 'Direct insurer data-entry portal URL (nullable)'],
+                'portalUsername' => ['type' => 'String', 'description' => 'Optional portal login email or agent code (nullable)'],
+                'portalNotes'    => ['type' => 'String', 'description' => 'Optional portal login hints or navigation steps (nullable)'],
+            ],
+            'outputFields' => [
+                'success'        => ['type' => 'Boolean'],
+                'message'        => ['type' => 'String'],
+                'insurerId'      => ['type' => 'Int'],
+                'portalUrl'      => ['type' => 'String'],
+                'portalUsername' => ['type' => 'String'],
+                'portalNotes'    => ['type' => 'String'],
+            ],
+            'mutateAndGetPayload' => function ($input) {
+                if (!current_user_can('manage_options') && !current_user_can('edit_maljani_policies')) {
+                    throw new \GraphQL\Error\UserError('Only administrators can configure insurer portal URLs.');
+                }
+
+                $insurer_id = intval($input['insurerId'] ?? 0);
+                $post = $insurer_id ? get_post($insurer_id) : null;
+                if (!$post || $post->post_type !== 'insurer_profile') {
+                    throw new \GraphQL\Error\UserError('Insurer profile not found.');
+                }
+
+                $raw_url = isset($input['portalUrl']) ? trim((string) $input['portalUrl']) : '';
+                if ($raw_url !== '') {
+                    $clean_url = esc_url_raw($raw_url, ['http', 'https']);
+                    $parts = wp_parse_url($clean_url);
+                    if (!$clean_url || empty($parts['scheme']) || empty($parts['host'])) {
+                        throw new \GraphQL\Error\UserError('Please enter a valid http:// or https:// portal URL.');
+                    }
+                    update_post_meta($insurer_id, '_insurer_data_entry_url', $clean_url);
+                } else {
+                    $clean_url = '';
+                    delete_post_meta($insurer_id, '_insurer_data_entry_url');
+                }
+
+                $clean_username = isset($input['portalUsername']) ? sanitize_text_field((string) $input['portalUsername']) : null;
+                if ($clean_username !== null) {
+                    if ($clean_username !== '') {
+                        update_post_meta($insurer_id, '_insurer_portal_username', $clean_username);
+                    } else {
+                        delete_post_meta($insurer_id, '_insurer_portal_username');
+                    }
+                } else {
+                    $clean_username = (string) get_post_meta($insurer_id, '_insurer_portal_username', true);
+                }
+
+                $clean_notes = isset($input['portalNotes']) ? sanitize_textarea_field((string) $input['portalNotes']) : '';
+                if ($clean_notes !== '') {
+                    update_post_meta($insurer_id, '_insurer_portal_notes', $clean_notes);
+                } else {
+                    delete_post_meta($insurer_id, '_insurer_portal_notes');
+                }
+
+                return [
+                    'success'        => true,
+                    'message'        => 'Insurer portal configuration saved.',
+                    'insurerId'      => $insurer_id,
+                    'portalUrl'      => $clean_url !== '' ? $clean_url : null,
+                    'portalUsername' => $clean_username !== '' ? $clean_username : null,
+                    'portalNotes'    => $clean_notes !== '' ? $clean_notes : null,
                 ];
             },
         ]);

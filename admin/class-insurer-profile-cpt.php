@@ -61,6 +61,8 @@ class Insurer_Profile_CPT {
         $feature_img_url = $feature_img_id ? wp_get_attachment_url($feature_img_id) : '';
         $website = get_post_meta($post->ID, '_insurer_website', true);
         $data_entry_url = get_post_meta($post->ID, '_insurer_data_entry_url', true);
+        $portal_username = get_post_meta($post->ID, '_insurer_portal_username', true);
+        $portal_notes = get_post_meta($post->ID, '_insurer_portal_notes', true);
         $linkedin = get_post_meta($post->ID, '_insurer_linkedin', true);
         $pesapal_id = get_post_meta($post->ID, '_insurer_pesapal_merchant_id', true);
         $usd_to_ksh_rate = get_post_meta($post->ID, '_insurer_usd_to_ksh_rate', true);
@@ -266,9 +268,21 @@ class Insurer_Profile_CPT {
                 </div>
 
                 <div class="mj-form-group">
-                    <label for="insurer_data_entry_url">Data Entry Portal URL</label>
+                    <label for="insurer_data_entry_url">Data Entry Portal URL (<code>portalUrl</code>)</label>
                     <input type="url" id="insurer_data_entry_url" name="insurer_data_entry_url" value="<?php echo esc_attr($data_entry_url); ?>" class="mj-input" placeholder="https://portal.insurer.com/login" autocomplete="off" />
-                    <p class="description">Admin-only link used by CRM staff to open the insurer's policy-entry portal. Do not include usernames, passwords, tokens, or customer details in this URL.</p>
+                    <p class="description">Direct URL opened in the docked split-screen workspace by CRM staff to enter client details. Do not include usernames, passwords, tokens, or customer details in this URL.</p>
+                </div>
+
+                <div class="mj-form-group">
+                    <label for="insurer_portal_username">Portal Login Email / Agent Code (<code>portalUsername</code>)</label>
+                    <input type="text" id="insurer_portal_username" name="insurer_portal_username" value="<?php echo esc_attr($portal_username); ?>" class="mj-input" placeholder="e.g. ops@tick.co.ke or Agent Code TIC-042" autocomplete="off" />
+                    <p class="description">Optional login username or intermediary code shown with a one-click Copy button in the split-screen workspace. Never store passwords here.</p>
+                </div>
+
+                <div class="mj-form-group">
+                    <label for="insurer_portal_notes">Portal Navigation Notes / Login Hints (<code>portalNotes</code>)</label>
+                    <textarea id="insurer_portal_notes" name="insurer_portal_notes" rows="3" class="mj-input" placeholder="e.g. Select Travel Cover -> Individual -> Agent Code TIC-042. Never store raw passwords here."><?php echo esc_textarea($portal_notes); ?></textarea>
+                    <p class="description">Optional hints shown to CRM staff when launching this insurer's portal (e.g., navigation steps, branch/intermediary code, or required fields).</p>
                 </div>
 
                 <div class="mj-form-group">
@@ -467,6 +481,22 @@ class Insurer_Profile_CPT {
                 update_post_meta($post_id, '_insurer_data_entry_url', $data_entry_url);
             } else {
                 delete_post_meta($post_id, '_insurer_data_entry_url');
+            }
+        }
+        if (isset($_POST['insurer_portal_username'])) {
+            $portal_username = sanitize_text_field(wp_unslash($_POST['insurer_portal_username']));
+            if ($portal_username !== '') {
+                update_post_meta($post_id, '_insurer_portal_username', $portal_username);
+            } else {
+                delete_post_meta($post_id, '_insurer_portal_username');
+            }
+        }
+        if (isset($_POST['insurer_portal_notes'])) {
+            $portal_notes = sanitize_textarea_field(wp_unslash($_POST['insurer_portal_notes']));
+            if ($portal_notes !== '') {
+                update_post_meta($post_id, '_insurer_portal_notes', $portal_notes);
+            } else {
+                delete_post_meta($post_id, '_insurer_portal_notes');
             }
         }
         if (isset($_POST['insurer_linkedin'])) {

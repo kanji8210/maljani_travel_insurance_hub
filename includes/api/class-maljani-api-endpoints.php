@@ -111,6 +111,15 @@ class Maljani_API_Endpoints {
             ],
         ]);
 
+        // ── Upload insurer PDF certificate for a sale ─────────────────────────
+        register_rest_route('maljani/v1', '/policy-document/upload', [
+            'methods'             => 'POST',
+            'callback'            => [$this, 'upload_policy_document'],
+            'permission_callback' => function() {
+                return is_user_logged_in();
+            },
+        ]);
+
         // ── Initiate Pesapal payment ──────────────────────────────────────────
         register_rest_route('maljani/v1', '/initiate-payment', [
             'methods'             => 'POST',
@@ -430,8 +439,87 @@ class Maljani_API_Endpoints {
     }
 
     /**
+     * Upload an insurer-issued PDF certificate for a policy sale.
+     * POST /wp-json/maljani/v1/policy-document/upload (multipart/form-data: saleId, file)
+     */
+    public function upload_policy_document(WP_REST_Request $request) {
+        $sale_id = absint($request->get_param('saleId'));
+        $user_id = get_current_user_id();
+
+        if ($sale_id <= 0) {
+            return new WP_REST_Response(['error' => 'Valid saleId is required'], 400);
+        }
+
+        global $wpdb;
+        $table = $wpdb->prefix . 'policy_sale';
+        $sale = $wpdb->get_row($wpdb->prepare(
+            "SELECT id, agent_id FROM {$table} WHERE id = %d LIMIT 1",
+            $sale_id
+        ));
+
+        if (!$sale) {
+            return new WP_REST_Response(['error' => 'Sale not found'], 404);
+        }
+
+        $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies');
+        if (!$is_staff && (int) $sale->agent_id !== $user_id) {
+            return new WP_REST_Response(['error' => 'Unauthorized'], 403);
+        }
+
+        $files = $request->get_file_params();
+        if (empty($files['file']) || empty($files['file']['tmp_name'])) {
+            return new WP_REST_Response(['error' => 'Please select a PDF certificate file to upload'], 400);
+        }
+
+        $file = $files['file'];
+        if (!empty($file['size']) && (int) $file['size'] > 10 * 1024 * 1024) {
+            return new WP_REST_Response(['error' => 'File exceeds maximum allowed size of 10MB'], 400);
+        }
+
+        $filetype = wp_check_filetype_and_ext($file['tmp_name'], $file['name'], ['pdf' => 'application/pdf']);
+        if (empty($filetype['ext']) || strtolower($filetype['ext']) !== 'pdf') {
+            return new WP_REST_Response(['error' => 'Only PDF files are accepted for insurer certificates'], 400);
+        }
+
+        require_once ABSPATH . 'wp-admin/includes/file.php';
+        $uploaded = wp_handle_upload($file, [
+            'test_form' => false,
+            'mimes'     => ['pdf' => 'application/pdf'],
+        ]);
+
+        if (isset($uploaded['error'])) {
+            return new WP_REST_Response(['error' => $uploaded['error']], 500);
+        }
+
+        $doc_url = esc_url_raw($uploaded['url']);
+        $docs_table = $wpdb->prefix . 'maljani_documents';
+        if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $docs_table)) === $docs_table) {
+            $existing_doc_id = $wpdb->get_var($wpdb->prepare(
+                "SELECT id FROM {$docs_table} WHERE policy_id = %d AND type = 'policy_doc' LIMIT 1",
+                $sale_id
+            ));
+            if ($existing_doc_id) {
+                $wpdb->update($docs_table, ['file_path' => $doc_url, 'uploaded_by' => $user_id], ['id' => $existing_doc_id]);
+            } else {
+                $wpdb->insert($docs_table, [
+                    'policy_id'   => $sale_id,
+                    'type'        => 'policy_doc',
+                    'file_path'   => $doc_url,
+                    'uploaded_by' => $user_id,
+                ]);
+            }
+        }
+
+        return new WP_REST_Response([
+            'success' => true,
+            'saleId'  => $sale_id,
+            'url'     => $doc_url,
+        ], 200);
+    }
+
+    /**
      * Initiate Pesapal payment for a pending sale.
-     * POST /wp-json/maljani/v1/initiate-payment  { saleId: 123 }
+     * POST /wp-json/maljani/v1/initiate-payment  { saleId: 123, policyNumber?: "...", referenceNumber?: "..." }
      */
     public function initiate_payment(WP_REST_Request $request) {
         $sale_id = (int) $request->get_param('saleId');
@@ -448,7 +536,8 @@ class Maljani_API_Endpoints {
         }
 
         // Ownership check
-        if ((int) $sale->agent_id !== $user_id && !current_user_can('manage_options')) {
+        $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies');
+        if ((int) $sale->agent_id !== $user_id && !$is_staff) {
             return new WP_REST_Response(['error' => 'Unauthorized'], 403);
         }
 
@@ -457,10 +546,23 @@ class Maljani_API_Endpoints {
             return new WP_REST_Response(['error' => 'Payment already confirmed'], 400);
         }
 
+        // Link official Insurer Policy Number if supplied with the settlement action
+        $submitted_policy_number = sanitize_text_field((string) $request->get_param('policyNumber'));
+        $effective_policy_number = $submitted_policy_number !== '' ? $submitted_policy_number : (string) ($sale->policy_number ?? '');
+        if ($submitted_policy_number !== '' && $submitted_policy_number !== (string) ($sale->policy_number ?? '')) {
+            $wpdb->update($table, ['policy_number' => $submitted_policy_number], ['id' => $sale_id]);
+        }
+
+        $reference_number = sanitize_text_field((string) $request->get_param('referenceNumber'));
+        if ($reference_number === '') {
+            $reference_number = sprintf('REF-%06d', $sale_id);
+        }
+
         require_once plugin_dir_path(__FILE__) . 'class-maljani-pesapal-gateway.php';
         $pesapal = new Maljani_Pesapal_Gateway();
 
-        $callback_url = esc_url_raw((string) $request->get_param('callbackUrl'));
+        $raw_callback = (string) $request->get_param('callbackUrl');
+        $callback_url = $raw_callback !== '' ? esc_url_raw($raw_callback) : esc_url_raw(home_url('/payment/return'));
         $callback_parts = wp_parse_url($callback_url);
         if (
             !$callback_url ||
@@ -471,11 +573,17 @@ class Maljani_API_Endpoints {
             return new WP_REST_Response(['error' => 'Invalid payment return URL'], 400);
         }
 
+        $description = 'Travel Insurance - ' . $reference_number;
+        if ($effective_policy_number !== '') {
+            $description .= ' | Policy: ' . $effective_policy_number;
+        }
+        $description = substr($description, 0, 100);
+
         $name_parts = explode(' ', $sale->insured_names, 2);
         $order = $pesapal->create_order(
             $sale_id,
             (float) $sale->amount_paid,
-            'Travel Insurance - ' . $sale->policy_number,
+            $description,
             [
                 'email_address' => $sale->insured_email,
                 'phone_number'  => $sale->insured_phone ?: '',
@@ -511,6 +619,8 @@ class Maljani_API_Endpoints {
             'paymentUrl'        => $order['redirect_url'],
             'orderTrackingId'   => $order['order_tracking_id'],
             'merchantReference' => $order['merchant_reference'],
+            'referenceNumber'   => $reference_number,
+            'policyNumber'      => $effective_policy_number,
         ], 200);
     }
 
@@ -575,10 +685,12 @@ class Maljani_API_Endpoints {
         global $wpdb;
         $table = $wpdb->prefix . 'policy_sale';
 
-        $current_status = $wpdb->get_var($wpdb->prepare(
-            "SELECT payment_status FROM {$table} WHERE id = %d LIMIT 1",
+        $existing_row = $wpdb->get_row($wpdb->prepare(
+            "SELECT payment_status, policy_number FROM {$table} WHERE id = %d LIMIT 1",
             $sale_id
         ));
+        $current_status = $existing_row ? $existing_row->payment_status : '';
+        $has_official_policy_number = $existing_row && trim((string) $existing_row->policy_number) !== '';
 
         $payment_date = null;
         if (!empty($status_data->created_date)) {
@@ -601,8 +713,8 @@ class Maljani_API_Endpoints {
 
         if ($current_status !== 'confirmed') {
             $payment_data['insurer_payment_status'] = 'due';
-            $payment_data['policy_status'] = 'pending_review';
-            $payment_data['workflow_status'] = 'pending_review';
+            $payment_data['policy_status'] = $has_official_policy_number ? 'active' : 'pending_review';
+            $payment_data['workflow_status'] = $has_official_policy_number ? 'active' : 'pending_review';
         }
 
         $wpdb->update($table, $payment_data, ['id' => $sale_id]);
