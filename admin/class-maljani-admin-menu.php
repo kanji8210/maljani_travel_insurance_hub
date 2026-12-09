@@ -86,7 +86,7 @@ class Maljani_Admin_Menu {
         $groups = [
             ''           => [ 'maljani_travel' ],
             'Operations' => [ 'maljani-crm', 'policy_sales', 'maljani-claims', 'maljani-live-chat' ],
-            'Catalog'    => [ 'edit.php?post_type=insurer_profile', 'edit.php?post_type=policy', 'edit-tags.php?taxonomy=policy_region&post_type=policy', 'edit-tags.php?taxonomy=policy_type&post_type=policy' ],
+            'Catalog'    => [ 'maljani_insurers_admin', 'edit.php?post_type=policy', 'edit-tags.php?taxonomy=policy_region&post_type=policy', 'edit-tags.php?taxonomy=policy_type&post_type=policy' ],
             'Finance'    => [ 'maljani_payments_admin' ],
             'People'     => [ 'maljani_agencies_admin', 'maljani_users_agencies', 'maljani_clients_admin', 'maljani_users_clients', 'maljani_users_maljani_team', 'maljani_roles_admin' ],
             'System'     => [ 'maljani_settings', 'maljani_pages_admin', 'maljani_diagnostics', 'maljani_database_tools', 'maljani_data_transfer' ],
@@ -293,6 +293,16 @@ class Maljani_Admin_Menu {
             [$this, 'render_roles_admin']
         );
 
+        // Custom Insurer Profiles Manager (List + Custom Add/Edit Form)
+        add_submenu_page(
+            'maljani_travel',
+            'Insurer Profiles',
+            '🏦 Insurer Profiles',
+            'edit_maljani_policies',
+            'maljani_insurers_admin',
+            [$this, 'render_insurers_admin']
+        );
+
         // Manage Regions (Taxonomy link)
         add_submenu_page(
             'maljani_travel',
@@ -463,6 +473,13 @@ class Maljani_Admin_Menu {
             require_once plugin_dir_path(__FILE__) . 'class-maljani-diagnostics.php';
         }
         Maljani_Diagnostics::render_page();
+    }
+
+    public function render_insurers_admin() {
+        if (!class_exists('Maljani_Insurers_Admin')) {
+            require_once plugin_dir_path(__FILE__) . 'class-maljani-insurers-admin.php';
+        }
+        Maljani_Insurers_Admin::render_page();
     }
 
     public function render_data_transfer() {

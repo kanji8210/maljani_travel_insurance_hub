@@ -214,11 +214,10 @@ class Maljani_Diagnostics {
     // ── 3. User Roles ────────────────────────────────────────────────────────
     private static function check_roles() {
         $required_roles = [
-            'maljani_super_admin' => 'Maljani Super Admin',
-            'maljani_admin'       => 'Maljani Admin',
-            'maljani_editor'      => 'Maljani Editor',
+            'maljani_super_admin' => 'TIC-Kenya Super Admin',
+            'tick_ops_agent'      => 'TIC-Kenya Operations Agent (tick_ops_agent)',
+            'tick_finance'        => 'TIC-Kenya Finance Officer (tick_finance)',
             'agent'               => 'Agency (Agent)',
-            'insurer'             => 'Insurer',
             'insured'             => 'Client (Insured)',
         ];
 
@@ -260,7 +259,6 @@ class Maljani_Diagnostics {
             'user_dashboard'      => ['My Dashboard',            '[maljani_user_dashboard]'],
             'agency_dashboard'    => ['Agency Dashboard',        '[maljani_crm_dashboard]'],
             'client_dashboard'    => ['My Policies',             '[maljani_client_dashboard]'],
-            'insurer_dashboard'   => ['Insurer Portal',          '[maljani_insurer_dashboard]'],
             'policy_catalog'      => ['Travel Insurance Plans',  '[maljani_policy_catalog]'],
             'login'               => ['Portal Login',            '[maljani_login_form]'],
             'policy_verification' => ['Policy Verification',     '[maljani_verify_policy]'],

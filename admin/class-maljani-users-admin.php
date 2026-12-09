@@ -11,15 +11,15 @@ class Maljani_Users_Admin {
     public static function get_groups() {
         return [
             'maljani_team' => [
-                'label'    => 'Maljani Team',
-                'roles'    => ['maljani_super_admin', 'maljani_admin', 'maljani_editor'],
-                'default'  => 'maljani_admin',
+                'label'    => 'TIC-Kenya Team',
+                'roles'    => ['maljani_super_admin', 'tick_ops_agent', 'tick_finance'],
+                'default'  => 'tick_ops_agent',
                 'icon'     => '🛡️',
                 'cap'      => 'manage_options',
                 'role_options' => [
                     'maljani_super_admin' => 'Super Admin',
-                    'maljani_admin'       => 'Admin',
-                    'maljani_editor'      => 'Editor / Moderator',
+                    'tick_ops_agent'      => 'Operations Agent (tick_ops_agent)',
+                    'tick_finance'        => 'Finance Officer (tick_finance)',
                 ],
             ],
             'agencies' => [

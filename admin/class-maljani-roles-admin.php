@@ -3,60 +3,57 @@
 class Maljani_Roles_Admin {
 
     /**
-     * Every role the plugin needs, keyed by slug.
-     * Each entry contains: label, description, caps (capability => true).
+     * Every role allowed in Manage Roles, strictly restricted to:
+     * - TIC-Kenya Team (maljani_super_admin, tick_ops_agent, tick_finance)
+     * - Agencies (agent)
+     * - Clients (insured)
      */
     private static function get_defined_roles() {
         return [
             'maljani_super_admin' => [
-                'label'       => 'Maljani Super Admin',
-                'description' => 'Full system control. Can manage roles, agencies, payments, and all policies.',
+                'group'       => 'TIC-Kenya Team',
+                'label'       => 'Super Admin',
+                'description' => 'Full TIC-Kenya system control: manage roles, agencies, finances, insurer portals, and all policies.',
                 'caps'        => [
-                    'read'                     => true,
-                    'edit_maljani_policies'    => true,
-                    'manage_maljani_agencies'  => true,
-                    'manage_maljani_payments'  => true,
-                    'activate_maljani_policies'=> true,
-                    'manage_maljani_roles'     => true,
-                    'manage_options'           => true,
+                    'read'                      => true,
+                    'edit_maljani_policies'     => true,
+                    'manage_maljani_agencies'   => true,
+                    'manage_maljani_payments'   => true,
+                    'activate_maljani_policies' => true,
+                    'manage_maljani_roles'      => true,
+                    'manage_options'            => true,
                 ],
             ],
-            'maljani_admin' => [
-                'label'       => 'Maljani Admin',
-                'description' => 'Approve policies, upload documents, oversee agencies and payments.',
+            'tick_ops_agent' => [
+                'group'       => 'TIC-Kenya Team',
+                'label'       => 'Operations Agent (tick_ops_agent)',
+                'description' => 'TIC-Kenya fulfillment staff: manual insurer portal entry, policy issuance, document linking, and claims/refund handling.',
                 'caps'        => [
-                    'read'                     => true,
-                    'edit_maljani_policies'    => true,
-                    'manage_maljani_agencies'  => true,
-                    'manage_maljani_payments'  => true,
-                    'activate_maljani_policies'=> true,
+                    'read'                      => true,
+                    'edit_maljani_policies'     => true,
+                    'activate_maljani_policies' => true,
                 ],
             ],
-            'maljani_editor' => [
-                'label'       => 'Maljani Editor',
-                'description' => 'Review agency submissions and forward to insurer.',
+            'tick_finance' => [
+                'group'       => 'TIC-Kenya Team',
+                'label'       => 'Finance Officer (tick_finance)',
+                'description' => 'TIC-Kenya finance staff: PesaPal collections, manual insurer settlements, agency commissions, and refund payouts.',
                 'caps'        => [
-                    'read'                  => true,
-                    'edit_maljani_policies' => true,
+                    'read'                    => true,
+                    'manage_maljani_payments' => true,
                 ],
             ],
             'agent' => [
+                'group'       => 'Agencies',
                 'label'       => 'Agency (Agent)',
                 'description' => 'Travel agencies. Submit policies, manage clients, track commissions.',
                 'caps'        => [
-                    'read'                      => true,
-                    'maljani_agency_dashboard'  => true,
-                ],
-            ],
-            'insurer' => [
-                'label'       => 'Insurer',
-                'description' => 'Insurance companies. Review and approve submitted policies.',
-                'caps'        => [
                     'read'                     => true,
-                    'review_maljani_policies'  => true,
+                    'maljani_agency_dashboard' => true,
                 ],
             ],
             'insured' => [
+                'group'       => 'Clients',
                 'label'       => 'Client (Insured)',
                 'description' => 'Policy holders. View their own policies and download documents.',
                 'caps'        => [
@@ -119,10 +116,20 @@ class Maljani_Roles_Admin {
                 foreach (array_keys($defined_roles) as $slug) {
                     $user->remove_role($slug);
                 }
-                if (!empty($new_role)) {
-                    $user->add_role($new_role);
+                // Strip any deprecated roles if previously assigned
+                foreach (['insurer', 'maljani_admin', 'maljani_editor'] as $deprecated_role) {
+                    $user->remove_role($deprecated_role);
                 }
-                $messages[] = ['type' => 'success', 'text' => 'User role updated successfully.'];
+                if (!empty($new_role)) {
+                    if (isset($defined_roles[$new_role])) {
+                        $user->add_role($new_role);
+                        $messages[] = ['type' => 'success', 'text' => 'User role updated successfully.'];
+                    } else {
+                        $messages[] = ['type' => 'error', 'text' => 'Selected role is not permitted.'];
+                    }
+                } else {
+                    $messages[] = ['type' => 'success', 'text' => 'TIC-Kenya CRM role removed from user.'];
+                }
             }
         }
 
@@ -138,7 +145,7 @@ class Maljani_Roles_Admin {
 
         // ── SECTION 1: Role Status Overview ─────────────────────────────────
         echo '<h2>Registered Roles Overview</h2>';
-        echo '<p>These are all the roles required by the Maljani CRM plugin, along with their current registration status.</p>';
+        echo '<p>Manage Roles is strictly restricted to <strong>TIC-Kenya Team</strong> (Super Admin, <code>tick_ops_agent</code>, <code>tick_finance</code>), <strong>Agencies</strong>, and <strong>Clients</strong>.</p>';
         echo '<style>
             .maljani-roles-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; margin: 16px 0 30px; }
             .maljani-role-card { border: 1px solid #ddd; border-radius: 6px; background: #fff; padding: 16px; position:relative; }
@@ -163,6 +170,7 @@ class Maljani_Roles_Admin {
 
             echo '<div class="maljani-role-card ' . $card_class . '">';
             echo '<span class="status-badge ' . ($registered ? 'ok' : 'bad') . '">' . ($registered ? '✓ Registered' : '✗ Missing') . '</span>';
+            echo '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#4f46e5;margin-bottom:4px;">' . esc_html($def['group'] ?? 'CRM') . '</div>';
             echo '<h3>' . esc_html($def['label']) . '</h3>';
             echo '<p class="role-desc">' . esc_html($def['description']) . '</p>';
 
@@ -208,11 +216,20 @@ class Maljani_Roles_Admin {
         echo '<form method="get" style="display:flex; gap:8px; margin-bottom:12px;">';
         echo '<input type="hidden" name="page" value="maljani_roles_admin">';
         echo '<input type="search" name="s" value="' . esc_attr($search) . '" placeholder="Search by name or email..." class="regular-text">';
+        $grouped_roles = [];
+        foreach ($defined_roles as $slug => $def) {
+            $grouped_roles[$def['group'] ?? 'Other'][$slug] = $def;
+        }
+
         echo '<select name="filter_role">';
         echo '<option value="">All Roles</option>';
-        foreach ($defined_roles as $slug => $def) {
-            $sel = ($filter_r === $slug) ? ' selected' : '';
-            echo '<option value="' . esc_attr($slug) . '"' . $sel . '>' . esc_html($def['label']) . '</option>';
+        foreach ($grouped_roles as $group_label => $group_defs) {
+            echo '<optgroup label="' . esc_attr($group_label) . '">';
+            foreach ($group_defs as $slug => $def) {
+                $sel = ($filter_r === $slug) ? ' selected' : '';
+                echo '<option value="' . esc_attr($slug) . '"' . $sel . '>' . esc_html($def['label']) . '</option>';
+            }
+            echo '</optgroup>';
         }
         echo '</select>';
         echo '<button type="submit" class="button">Filter</button>';
@@ -261,9 +278,13 @@ class Maljani_Roles_Admin {
             echo '<input type="hidden" name="user_id" value="' . esc_attr($u->ID) . '">';
             echo '<select name="role" style="flex:1;">';
             echo '<option value="">(None / Remove)</option>';
-            foreach ($defined_roles as $slug => $def) {
-                $sel = ($current_maljani === $slug) ? ' selected' : '';
-                echo '<option value="' . esc_attr($slug) . '"' . $sel . '>' . esc_html($def['label']) . '</option>';
+            foreach ($grouped_roles as $group_label => $group_defs) {
+                echo '<optgroup label="' . esc_attr($group_label) . '">';
+                foreach ($group_defs as $slug => $def) {
+                    $sel = ($current_maljani === $slug) ? ' selected' : '';
+                    echo '<option value="' . esc_attr($slug) . '"' . $sel . '>' . esc_html($def['label']) . '</option>';
+                }
+                echo '</optgroup>';
             }
             echo '</select>';
             echo ' <button type="submit" class="button button-small">Save</button>';

@@ -308,10 +308,8 @@ class Maljani_User_Dashboard {
                     <?php 
                     $agency_page = get_option('maljani_page_agency_dashboard');
                     $client_page = get_option('maljani_page_client_dashboard');
-                    $insurer_page = get_option('maljani_page_insurer_dashboard');
                     $agency_url = $agency_page ? get_permalink($agency_page) : site_url('/agency-dashboard');
                     $client_url = $client_page ? get_permalink($client_page) : site_url('/my-policies');
-                    $insurer_url = $insurer_page ? get_permalink($insurer_page) : site_url('/insurer-portal');
                     ?>
                     <?php if (in_array('agent', $user_roles) || current_user_can('manage_maljani_agencies')): ?>
                         <div class="route-info">
@@ -319,12 +317,6 @@ class Maljani_User_Dashboard {
                             <span class="route-text">Agency Management Portal</span>
                         </div>
                         <script>setTimeout(() => { window.location.href = '<?php echo esc_url($agency_url); ?>'; }, 1500);</script>
-                    <?php elseif (in_array('insurer', $user_roles)): ?>
-                        <div class="route-info">
-                            <span class="route-icon">🏦</span>
-                            <span class="route-text">Insurer Underwriting Portal</span>
-                        </div>
-                        <script>setTimeout(() => { window.location.href = '<?php echo esc_url($insurer_url); ?>'; }, 1500);</script>
                     <?php elseif (in_array('insured', $user_roles)): ?>
                         <div class="route-info">
                             <span class="route-icon">🛡️</span>

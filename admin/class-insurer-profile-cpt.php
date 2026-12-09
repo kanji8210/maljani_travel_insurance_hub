@@ -24,7 +24,7 @@ class Insurer_Profile_CPT {
             'rewrite'             => array('slug' => 'insurer-profile'),
             'supports'            => array('title', 'editor', 'thumbnail', 'custom-fields'),
             'show_in_rest'        => true,
-            'show_in_menu'        => 'maljani_travel',
+            'show_in_menu'        => false,
             'show_in_graphql'     => true,
             'graphql_single_name' => 'Insurer',
             'graphql_plural_name' => 'Insurers',
@@ -167,6 +167,7 @@ class Insurer_Profile_CPT {
                 <div class="maljani-tab-link" data-tab="links">External Links</div>
                 <div class="maljani-tab-link" data-tab="api" style="color:#0ea5e9">API & Payment</div>
                 <div class="maljani-tab-link" data-tab="plans">Plans</div>
+                <div class="maljani-tab-link" data-tab="agebands">Age Bands</div>
             </div>
 
             <!-- Tab: Basic -->
@@ -310,6 +311,11 @@ class Insurer_Profile_CPT {
             <!-- Tab: Plans (read-only list of plans linked to this insurer) -->
             <div id="tab-plans" class="maljani-tab-content">
                 <?php $this->render_plans_tab($post); ?>
+            </div>
+
+            <!-- Tab: Age Bands (price modifiers by traveller age, shared by all this insurer's plans) -->
+            <div id="tab-agebands" class="maljani-tab-content">
+                <?php $this->render_age_bands_tab($post); ?>
             </div>
         </div>
 
@@ -520,38 +526,128 @@ class Insurer_Profile_CPT {
         echo '</tbody></table>';
     }
 
+    /**
+     * Age Bands tab. TICK-07. Each row: age range, price modifier (loading %, discount % or
+     * flat KES on top of the plan's day price), which sales it applies to, optional regions,
+     * active, and covered. Used by Maljani_Age_Bands when pricing a sale.
+     */
+    private function render_age_bands_tab($post) {
+        if (!class_exists('Maljani_Age_Bands')) {
+            echo '<p class="description">Age bands module not loaded.</p>';
+            return;
+        }
+        $bands   = Maljani_Age_Bands::get_bands((int) $post->ID);
+        $regions = get_terms(['taxonomy' => 'policy_region', 'hide_empty' => false]);
+        if (is_wp_error($regions)) $regions = [];
+
+        $row = function ($i, array $b) use ($regions) {
+            $n = 'insurer_age_bands[' . $i . ']';
+            ob_start(); ?>
+            <tr>
+                <td><input type="number" min="0" max="150" style="width:60px" name="<?php echo esc_attr($n); ?>[min]" value="<?php echo esc_attr($b['min'] ?? ''); ?>" />
+                    &ndash; <input type="number" min="0" max="150" style="width:60px" name="<?php echo esc_attr($n); ?>[max]" value="<?php echo esc_attr($b['max'] ?? ''); ?>" /></td>
+                <td><select name="<?php echo esc_attr($n); ?>[type]">
+                        <option value="loading" <?php selected($b['type'] ?? 'loading', 'loading'); ?>>% loading</option>
+                        <option value="discount" <?php selected($b['type'] ?? '', 'discount'); ?>>% discount</option>
+                        <option value="flat" <?php selected($b['type'] ?? '', 'flat'); ?>>Flat KES add</option>
+                    </select>
+                    <input type="number" min="0" step="0.01" style="width:80px" name="<?php echo esc_attr($n); ?>[value]" value="<?php echo esc_attr($b['value'] ?? 0); ?>" /></td>
+                <td><select name="<?php echo esc_attr($n); ?>[applies_to]">
+                        <option value="all" <?php selected($b['applies_to'] ?? 'all', 'all'); ?>>All sales</option>
+                        <option value="individual" <?php selected($b['applies_to'] ?? '', 'individual'); ?>>Individual</option>
+                        <option value="family" <?php selected($b['applies_to'] ?? '', 'family'); ?>>Family</option>
+                    </select></td>
+                <td><select multiple size="3" style="min-width:140px" name="<?php echo esc_attr($n); ?>[regions][]">
+                        <?php foreach ($regions as $term): ?>
+                            <option value="<?php echo (int) $term->term_id; ?>" <?php selected(in_array((int) $term->term_id, $b['regions'] ?? [], true)); ?>><?php echo esc_html($term->name); ?></option>
+                        <?php endforeach; ?>
+                    </select></td>
+                <td style="text-align:center"><input type="checkbox" value="1" name="<?php echo esc_attr($n); ?>[covered]" <?php checked($b['covered'] ?? true); ?> /></td>
+                <td style="text-align:center"><input type="checkbox" value="1" name="<?php echo esc_attr($n); ?>[active]" <?php checked($b['active'] ?? true); ?> /></td>
+                <td><button type="button" class="button-link-delete mj-age-band-remove">Remove</button></td>
+            </tr>
+            <?php return ob_get_clean();
+        };
+        ?>
+        <p class="description" style="margin-bottom:12px;">
+            Applies to every plan from this insurer. For each traveller, the plan's day price (already set by region and trip length)
+            is adjusted by the first active band that matches their age on the departure date, the sale type and the plan's region.
+            "Individual" means a one-traveller sale and "Family" means a sale with dependants. Leave Regions empty to cover all regions
+            (hold Ctrl to pick several). Untick "Covered" to refuse that age. Ages with no matching band pay the normal price.
+            Leave the table empty to keep pricing as it is today.
+        </p>
+        <input type="hidden" name="insurer_age_bands_present" value="1" />
+        <table class="widefat striped" id="mj-age-bands-table">
+            <thead><tr>
+                <th>Age (from &ndash; to)</th>
+                <th>Price modifier</th>
+                <th>Applies to</th>
+                <th>Regions</th>
+                <th>Covered</th>
+                <th>Active</th>
+                <th></th>
+            </tr></thead>
+            <tbody>
+            <?php foreach ($bands as $i => $band) echo $row($i, $band); ?>
+            </tbody>
+        </table>
+        <p><button type="button" class="button" id="mj-age-band-add">+ Add age band</button></p>
+        <p class="description">Example: 0&ndash;17 Family 50% discount; 66&ndash;75 All 50% loading; 76&ndash;80 All 100% loading; 81&ndash;150 not covered.</p>
+        <script type="text/template" id="mj-age-band-template"><?php echo $row('__i__', []); ?></script>
+        <script>
+        (function($){
+            var next = <?php echo (int) count($bands); ?>;
+            $('#mj-age-band-add').on('click', function(){
+                var html = $('#mj-age-band-template').html().replace(/__i__/g, String(next++));
+                $('#mj-age-bands-table tbody').append(html);
+            });
+            $('#mj-age-bands-table').on('click', '.mj-age-band-remove', function(){
+                $(this).closest('tr').remove();
+            });
+        })(jQuery);
+        </script>
+        <?php
+    }
+
     public function save_meta_boxes($post_id) {
         if (defined('DOING_AUTOSAVE') && DOING_AUTOSAVE) return;
         if (!isset($_POST['insurer_profile_meta_box_nonce']) || !wp_verify_nonce($_POST['insurer_profile_meta_box_nonce'], 'insurer_profile_meta_box')) return;
         if (!current_user_can('edit_post', $post_id)) return;
-        
+
+        self::save_insurer_meta((int) $post_id, $_POST);
+    }
+
+    /**
+     * Persist all insurer_profile meta fields (shared by custom admin form and CPT save).
+     */
+    public static function save_insurer_meta($post_id, array $data) {
         // Save logo ID (attachment)
-        if (isset($_POST['insurer_logo_id'])) {
-            update_post_meta($post_id, '_insurer_logo_id', intval($_POST['insurer_logo_id']));
+        if (isset($data['insurer_logo_id'])) {
+            update_post_meta($post_id, '_insurer_logo_id', intval($data['insurer_logo_id']));
         }
         
         // Save logo URL (alternative)
-        if (isset($_POST['insurer_logo'])) {
-            update_post_meta($post_id, '_insurer_logo', sanitize_text_field($_POST['insurer_logo']));
+        if (isset($data['insurer_logo'])) {
+            update_post_meta($post_id, '_insurer_logo', esc_url_raw(wp_unslash($data['insurer_logo'])));
         }
         
-        if (isset($_POST['insurer_name'])) {
-            update_post_meta($post_id, '_insurer_name', sanitize_text_field($_POST['insurer_name']));
+        if (isset($data['insurer_name'])) {
+            update_post_meta($post_id, '_insurer_name', sanitize_text_field(wp_unslash($data['insurer_name'])));
         }
-        if (isset($_POST['insurer_profile'])) {
-            // Limiter à 150 mots
-            $profile = wp_strip_all_tags($_POST['insurer_profile']);
-            $words = explode(' ', $profile);
-            if (count($words) > 150) {
+        if (isset($data['insurer_profile'])) {
+            // Limit to 150 words
+            $profile = wp_strip_all_tags(wp_unslash($data['insurer_profile']));
+            $words = preg_split('/\s+/', trim($profile));
+            if (is_array($words) && count($words) > 150) {
                 $profile = implode(' ', array_slice($words, 0, 150));
             }
-            update_post_meta($post_id, '_insurer_profile', $profile);
+            update_post_meta($post_id, '_insurer_profile', trim($profile));
         }
-        if (isset($_POST['insurer_feature_img'])) {
-            update_post_meta($post_id, '_insurer_feature_img', intval($_POST['insurer_feature_img']));
+        if (isset($data['insurer_feature_img'])) {
+            update_post_meta($post_id, '_insurer_feature_img', intval($data['insurer_feature_img']));
         }
-        if (isset($_POST['insurer_claim_form_attachment_id'])) {
-            $claim_form_attachment_id = intval($_POST['insurer_claim_form_attachment_id']);
+        if (isset($data['insurer_claim_form_attachment_id'])) {
+            $claim_form_attachment_id = intval($data['insurer_claim_form_attachment_id']);
             $allowed_claim_form_mimes = [
                 'application/pdf',
                 'application/msword',
@@ -563,45 +659,138 @@ class Insurer_Profile_CPT {
                 delete_post_meta($post_id, '_insurer_claim_form_attachment_id');
             }
         }
-        if (isset($_POST['insurer_website'])) {
-            update_post_meta($post_id, '_insurer_website', esc_url_raw($_POST['insurer_website']));
+        if (isset($data['insurer_website'])) {
+            update_post_meta($post_id, '_insurer_website', esc_url_raw(wp_unslash($data['insurer_website'])));
         }
-        if (isset($_POST['insurer_data_entry_url'])) {
-            $data_entry_url = esc_url_raw(wp_unslash($_POST['insurer_data_entry_url']), array('http', 'https'));
+        if (isset($data['insurer_data_entry_url'])) {
+            $data_entry_url = esc_url_raw(wp_unslash($data['insurer_data_entry_url']), array('http', 'https'));
             if ($data_entry_url !== '') {
                 update_post_meta($post_id, '_insurer_data_entry_url', $data_entry_url);
             } else {
                 delete_post_meta($post_id, '_insurer_data_entry_url');
             }
         }
-        if (isset($_POST['insurer_portal_username'])) {
-            $portal_username = sanitize_text_field(wp_unslash($_POST['insurer_portal_username']));
+        if (isset($data['insurer_portal_username'])) {
+            $portal_username = sanitize_text_field(wp_unslash($data['insurer_portal_username']));
             if ($portal_username !== '') {
                 update_post_meta($post_id, '_insurer_portal_username', $portal_username);
             } else {
                 delete_post_meta($post_id, '_insurer_portal_username');
             }
         }
-        if (isset($_POST['insurer_portal_notes'])) {
-            $portal_notes = sanitize_textarea_field(wp_unslash($_POST['insurer_portal_notes']));
+        if (isset($data['insurer_portal_notes'])) {
+            $portal_notes = sanitize_textarea_field(wp_unslash($data['insurer_portal_notes']));
             if ($portal_notes !== '') {
                 update_post_meta($post_id, '_insurer_portal_notes', $portal_notes);
             } else {
                 delete_post_meta($post_id, '_insurer_portal_notes');
             }
         }
-        if (isset($_POST['insurer_linkedin'])) {
-            update_post_meta($post_id, '_insurer_linkedin', esc_url_raw($_POST['insurer_linkedin']));
+        if (isset($data['insurer_linkedin'])) {
+            update_post_meta($post_id, '_insurer_linkedin', esc_url_raw(wp_unslash($data['insurer_linkedin'])));
         }
-        if (isset($_POST['insurer_pesapal_id'])) {
-            update_post_meta($post_id, '_insurer_pesapal_merchant_id', sanitize_text_field($_POST['insurer_pesapal_id']));
+        if (isset($data['insurer_pesapal_id'])) {
+            update_post_meta($post_id, '_insurer_pesapal_merchant_id', sanitize_text_field(wp_unslash($data['insurer_pesapal_id'])));
         }
-        if (isset($_POST['insurer_usd_to_ksh_rate'])) {
-            $rate = floatval($_POST['insurer_usd_to_ksh_rate']);
+        if (isset($data['insurer_usd_to_ksh_rate'])) {
+            $rate = floatval($data['insurer_usd_to_ksh_rate']);
             if ($rate > 0) {
                 update_post_meta($post_id, '_insurer_usd_to_ksh_rate', $rate);
             } else {
                 delete_post_meta($post_id, '_insurer_usd_to_ksh_rate');
+            }
+        }
+        // Age bands (TICK-07). The hidden marker lets an emptied table clear the bands.
+        if (isset($data['insurer_age_bands_present']) && class_exists('Maljani_Age_Bands')) {
+            $raw = wp_unslash($data['insurer_age_bands'] ?? []);
+            if (is_array($raw)) {
+                unset($raw['__i__']);
+            }
+            $bands = Maljani_Age_Bands::sanitize($raw);
+            if ($bands) {
+                update_post_meta($post_id, Maljani_Age_Bands::META_KEY, $bands);
+            } else {
+                delete_post_meta($post_id, Maljani_Age_Bands::META_KEY);
+            }
+        }
+
+        // Client Requirements repeater (wp_tick_insurer_requirements)
+        if (isset($data['insurer_requirements_present']) && class_exists('Tick_Insurer_Requirements')) {
+            $raw_reqs = wp_unslash($data['insurer_requirements'] ?? []);
+            if (!is_array($raw_reqs)) {
+                $raw_reqs = [];
+            }
+            unset($raw_reqs['__i__']);
+            Tick_Insurer_Requirements::save_for_insurer((int) $post_id, $raw_reqs);
+        }
+
+        // Settlements & Commissions configuration
+        if (isset($data['insurer_net_remittance_pct'])) {
+            $remit = trim((string) wp_unslash($data['insurer_net_remittance_pct']));
+            if ($remit !== '') {
+                $pct = max(0.0, min(100.0, round(floatval($remit), 2)));
+                update_post_meta($post_id, '_insurer_net_remittance_pct', $pct);
+            } else {
+                delete_post_meta($post_id, '_insurer_net_remittance_pct');
+            }
+        }
+        if (isset($data['insurer_default_commission_pct'])) {
+            $comm = trim((string) wp_unslash($data['insurer_default_commission_pct']));
+            if ($comm !== '') {
+                $pct = max(0.0, min(100.0, round(floatval($comm), 2)));
+                update_post_meta($post_id, '_insurer_default_commission_pct', $pct);
+            } else {
+                delete_post_meta($post_id, '_insurer_default_commission_pct');
+            }
+        }
+        if (isset($data['insurer_credit_cycle'])) {
+            $allowed_cycles = ['instant', 'weekly', 'biweekly', 'monthly_15', 'monthly_30', 'net_45', 'net_60', 'custom'];
+            $cycle = sanitize_key(wp_unslash($data['insurer_credit_cycle']));
+            if (in_array($cycle, $allowed_cycles, true)) {
+                update_post_meta($post_id, '_insurer_credit_cycle', $cycle);
+            } else {
+                delete_post_meta($post_id, '_insurer_credit_cycle');
+            }
+        }
+        if (isset($data['insurer_credit_cycle_notes'])) {
+            $cycle_notes = sanitize_text_field(wp_unslash($data['insurer_credit_cycle_notes']));
+            if ($cycle_notes !== '') {
+                update_post_meta($post_id, '_insurer_credit_cycle_notes', $cycle_notes);
+            } else {
+                delete_post_meta($post_id, '_insurer_credit_cycle_notes');
+            }
+        }
+        if (isset($data['insurer_payout_method'])) {
+            $allowed_methods = ['bank_transfer', 'mpesa_paybill', 'mpesa_till', 'pesapal', 'cheque'];
+            $method = sanitize_key(wp_unslash($data['insurer_payout_method']));
+            if (in_array($method, $allowed_methods, true)) {
+                update_post_meta($post_id, '_insurer_payout_method', $method);
+            } else {
+                delete_post_meta($post_id, '_insurer_payout_method');
+            }
+        }
+        $text_settlement_fields = [
+            'insurer_payout_bank_name'             => '_insurer_payout_bank_name',
+            'insurer_payout_account_name'          => '_insurer_payout_account_name',
+            'insurer_payout_account_number'        => '_insurer_payout_account_number',
+            'insurer_payout_branch_or_paybill_acc' => '_insurer_payout_branch_or_paybill_acc',
+        ];
+        foreach ($text_settlement_fields as $post_key => $meta_key) {
+            if (isset($data[$post_key])) {
+                $val = sanitize_text_field(wp_unslash($data[$post_key]));
+                if ($val !== '') {
+                    update_post_meta($post_id, $meta_key, $val);
+                } else {
+                    delete_post_meta($post_id, $meta_key);
+                }
+            }
+        }
+        if (isset($data['insurer_payout_details'])) {
+            $details = sanitize_textarea_field(wp_unslash($data['insurer_payout_details']));
+            if ($details !== '') {
+                update_post_meta($post_id, '_insurer_payout_details', $details);
+            } else {
+                delete_post_meta($post_id, '_insurer_payout_details');
             }
         }
     }

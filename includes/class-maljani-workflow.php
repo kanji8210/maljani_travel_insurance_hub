@@ -113,11 +113,6 @@ class Maljani_Workflow {
             return ($agency_id && $agency_id == $policy->agency_id);
         }
         
-        if ($role === 'insurer' && current_user_can('insurer')) { // Assumes custom role 'insurer' exists
-            // Add extra logic if an insurer should only approve specific policies
-            return true;
-        }
-        
         return false;
     }
     

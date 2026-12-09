@@ -9,6 +9,23 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 class Maljani_Settings {
+    /**
+     * Agency credited with walk-in (non-agent) sales, or 0 when none is set
+     * or the chosen agency is no longer approved.
+     */
+    public static function get_walkin_agency_id(): int {
+        global $wpdb;
+        $agency_id = absint(get_option('maljani_walkin_agency_id', 0));
+        if (!$agency_id) {
+            return 0;
+        }
+        $approved = $wpdb->get_var($wpdb->prepare(
+            "SELECT id FROM {$wpdb->prefix}maljani_agencies WHERE id = %d AND status = 'approved'",
+            $agency_id
+        ));
+        return $approved ? (int) $approved : 0;
+    }
+
     public function __construct() {
         add_action('admin_init', [$this, 'register_settings']);
         add_action('admin_post_maljani_test_pesapal_connection', [$this, 'handle_pesapal_connection_test']);
@@ -65,6 +82,8 @@ class Maljani_Settings {
         register_setting('maljani_settings_group', 'maljani_fee_agg_value',      ['default' => 0,          'sanitize_callback' => 'floatval']);
         register_setting('maljani_settings_group', 'maljani_claim_assistance_fee', ['default' => 0, 'sanitize_callback' => function($value) { return max(0, floatval($value)); }]);
         register_setting('maljani_settings_group', 'maljani_default_usd_to_ksh_rate', ['default' => 0, 'sanitize_callback' => 'floatval']);
+        // Default walk-in agency: credited with, and earns agency commission on, every sale not made by an agent.
+        register_setting('maljani_settings_group', 'maljani_walkin_agency_id', ['default' => 0, 'sanitize_callback' => 'absint']);
         // Invoice & Compliance settings
         $inv_fields = [
             'maljani_inv_company_name', 'maljani_inv_address1', 'maljani_inv_address2',
@@ -304,6 +323,23 @@ textarea.mj-in { resize:vertical; }
                                    class="mj-in"
                                    placeholder="e.g. 129.50">
                             <span class="hint">When set, all USD policy premiums are displayed/calculated in KSH using this rate.</span>
+                        </div>
+                        <?php
+                        global $wpdb;
+                        $walkin_agency_id = absint(get_option('maljani_walkin_agency_id', 0));
+                        $walkin_agencies  = $wpdb->get_results(
+                            "SELECT id, COALESCE(NULLIF(agency_name, ''), name) AS label FROM {$wpdb->prefix}maljani_agencies WHERE status = 'approved' ORDER BY label ASC"
+                        );
+                        ?>
+                        <div class="mj-sf" style="margin-top:18px;max-width:340px">
+                            <label for="maljani_walkin_agency_id">Default Walk-in Agency</label>
+                            <select id="maljani_walkin_agency_id" name="maljani_walkin_agency_id" class="mj-in">
+                                <option value="0" <?php selected($walkin_agency_id, 0); ?>>— None (walk-in sales have no agency) —</option>
+                                <?php foreach ((array) $walkin_agencies as $walkin_agency) : ?>
+                                    <option value="<?php echo esc_attr($walkin_agency->id); ?>" <?php selected($walkin_agency_id, (int) $walkin_agency->id); ?>><?php echo esc_html($walkin_agency->label); ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <span class="hint">Every sale not made by an agent (website and walk-in clients) is credited to this agency and earns it the plan's agency commission. Only approved agencies are listed. Applies to new sales only.</span>
                         </div>
                     </div>
                 </div>

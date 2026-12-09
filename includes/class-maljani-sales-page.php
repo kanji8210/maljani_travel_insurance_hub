@@ -1082,6 +1082,16 @@ class Maljani_Sales_Page
                 }
             }
 
+            // Age bands (TICK-07): this form sells to one traveller.
+            if ($premium > 0 && class_exists('Maljani_Age_Bands')) {
+                $priced = Maljani_Age_Bands::price_travellers($policy_id, (float) $premium, [sanitize_text_field($_POST['insured_dob'] ?? '')], 1, $departure);
+                if (!empty($priced['not_covered'])) {
+                    wp_redirect(add_query_arg('sale_error', 'age_not_covered', wp_get_referer() ?: home_url()));
+                    exit;
+                }
+                $premium = $priced['per_person'];
+            }
+
             // --- Flexible Fee Configuration Helper ---
             // Reads new type/value meta; falls back to old _pct meta for backward compatibility
             $calc_fee = function(string $type_key, string $val_key, string $legacy_pct_key, float $base) use ($policy_id): float {
@@ -1121,8 +1131,11 @@ class Maljani_Sales_Page
             $amount_tot_client = $is_agent ? $premium : round($premium + $service_fee_amount, 2);
 
             // Agency commission — paid by insurer directly to agency; Maljani tracks for visibility
+            // Walk-in (non-agent) sales are credited to the default walk-in agency from Settings.
+            $walkin_agency_id = $is_agent ? 0 : Maljani_Settings::get_walkin_agency_id();
+
             $agent_comm_amount = 0;
-            if ($is_agent) {
+            if ($is_agent || $walkin_agency_id) {
                 $agent_comm_amount = $calc_fee('_policy_agency_comm_type', '_policy_agency_comm_value', '_policy_agency_comm_pct', $premium);
             }
 
@@ -1152,6 +1165,7 @@ class Maljani_Sales_Page
                 'maljani_commission_amount' => $maljani_comm_amount,
                 'agent_commission_amount' => $agent_comm_amount,
                 'agent_commission_status' => 'unpaid',
+                'agency_id' => $walkin_agency_id ?: null,
                 'net_to_insurer' => $net_to_insurer,
                 'payment_reference' => sanitize_text_field($_POST['payment_reference'] ?? ''),
                 'payment_status' => 'pending',

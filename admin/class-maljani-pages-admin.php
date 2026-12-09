@@ -39,13 +39,6 @@ class Maljani_Pages_Admin {
                 'description' => 'Client view: policy status, documents, embassy letters.',
                 'template'    => '',
             ],
-            'insurer_dashboard' => [
-                'title'       => 'Insurer Portal',
-                'shortcode'   => '[maljani_insurer_dashboard]',
-                'role'        => 'Insurer',
-                'description' => 'Insurer portal: review and approve submitted policies.',
-                'template'    => '',
-            ],
             'policy_catalog' => [
                 'title'       => 'Travel Insurance Plans',
                 'shortcode'   => '[maljani_policy_catalog]',
@@ -64,7 +57,7 @@ class Maljani_Pages_Admin {
                 'title'       => 'Portal Login',
                 'shortcode'   => '[maljani_login_form]',
                 'role'        => 'Public',
-                'description' => 'Custom login page for agency/client/insurer portal access.',
+                'description' => 'Custom login page for agency and client portal access.',
                 'template'    => '',
             ],
             'register_agency' => [

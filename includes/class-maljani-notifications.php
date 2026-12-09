@@ -69,31 +69,36 @@ class Maljani_Notifications {
         
         switch ($new_status) {
             case 'pending_review':
-                // Notify Maljani Editors that Agency submitted a policy
-                $editors = get_users(['role' => 'maljani_editor']);
-                foreach ($editors as $editor) {
+                // Notify TIC-Kenya Operations Agents & Super Admins that an Agency submitted a policy
+                $ops_users = get_users(['role__in' => ['tick_ops_agent', 'maljani_super_admin', 'administrator']]);
+                foreach ($ops_users as $ops_user) {
                     $subject = "New Policy Submission: #" . $policy->id;
                     $message = "Agency ID {$policy->agency_id} has submitted a new policy for review. Please check the CRM Dashboard.";
-                    wp_mail($editor->user_email, $subject, $message);
+                    wp_mail($ops_user->user_email, $subject, $message);
                 }
                 break;
                 
             case 'submitted_to_insurer':
-                // Notify Insurers
-                $insurers = get_users(['role' => 'insurer']);
-                foreach ($insurers as $insurer) {
-                    $subject = "Policy Requires Approval: #" . $policy->id;
-                    $message = "Maljani has forwarded a policy for your review. Please log in to approve and upload the documents.";
-                    wp_mail($insurer->user_email, $subject, $message);
+                // Notify Operations / Super Admins for manual entry on the insurer's external portal
+                $admins = get_users(['role__in' => ['tick_ops_agent', 'maljani_super_admin', 'administrator']]);
+                $notified = [];
+                foreach ($admins as $admin_user) {
+                    if (empty($admin_user->user_email) || isset($notified[$admin_user->user_email])) {
+                        continue;
+                    }
+                    $notified[$admin_user->user_email] = true;
+                    $subject = "Ready for Insurer Portal Entry: #" . $policy->id;
+                    $message = "Policy request #{$policy->id} is queued for manual entry in the insurer portal. Log into the CRM to complete fulfillment and record the official policy number.";
+                    wp_mail($admin_user->user_email, $subject, $message);
                 }
                 break;
                 
             case 'approved':
-                // Notify Maljani Admin that Insurer approved and it's ready for activation
-                $admins = get_users(['role' => 'maljani_admin']);
+                // Notify TIC-Kenya Operations & Finance that policy is issued and ready for settlement/activation
+                $admins = get_users(['role__in' => ['tick_ops_agent', 'tick_finance', 'maljani_super_admin', 'administrator']]);
                 foreach ($admins as $admin) {
                     $subject = "Insurer Approved Policy: #" . $policy->id;
-                    $message = "An insurer has approved policy #{$policy->id}. Please generate final verification documents.";
+                    $message = "Policy #{$policy->id} has been issued by the insurer. Please complete PesaPal settlement and generate final verification documents.";
                     wp_mail($admin->user_email, $subject, $message);
                 }
                 break;

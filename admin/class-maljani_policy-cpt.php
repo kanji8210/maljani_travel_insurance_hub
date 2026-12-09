@@ -202,6 +202,33 @@ class Policy_CPT {
             },
         ] );
 
+        // Age bands of the plan's insurer (TICK-07), already filtered to this plan's region.
+        static $age_band_type_registered = false;
+        if ( ! $age_band_type_registered ) {
+            register_graphql_object_type( 'PolicyAgeBand', [
+                'description' => 'An insurer age band: price modifier for travellers in an age range.',
+                'fields'      => [
+                    'minAge'    => [ 'type' => 'Int',     'description' => 'Youngest age in the band (inclusive).' ],
+                    'maxAge'    => [ 'type' => 'Int',     'description' => 'Oldest age in the band (inclusive).' ],
+                    'type'      => [ 'type' => 'String',  'description' => 'loading (percent up), discount (percent down) or flat (amount added).' ],
+                    'value'     => [ 'type' => 'Float',   'description' => 'Percent for loading/discount, amount for flat.' ],
+                    'appliesTo' => [ 'type' => 'String',  'description' => 'all, individual (one traveller) or family (with dependants).' ],
+                    'covered'   => [ 'type' => 'Boolean', 'description' => 'False means travellers in this band cannot buy this plan.' ],
+                ],
+            ] );
+            $age_band_type_registered = true;
+        }
+
+        register_graphql_field( 'Policy', 'policyAgeBands', [
+            'type'        => [ 'list_of' => 'PolicyAgeBand' ],
+            'description' => 'Active age bands from the plan\'s insurer, in matching order (first match wins).',
+            'resolve'     => function ( $post ) {
+                return class_exists( 'Maljani_Age_Bands' )
+                    ? Maljani_Age_Bands::public_bands_for_policy( (int) $post->databaseId )
+                    : [];
+            },
+        ] );
+
         // Insurer name resolved from linked insurer_profile post
         register_graphql_field( 'Policy', 'policyInsurerName', [
             'type'        => 'String',

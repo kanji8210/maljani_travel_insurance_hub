@@ -18,25 +18,30 @@ if ( ! defined( 'WPINC' ) ) {
 }
 
 // Définition de la version du plugin
-define( 'MALJANI_VERSION', '1.0.16' );
+define( 'MALJANI_VERSION', '1.0.19' );
 
 // ==========================
 // INCLUSIONS PRINCIPALES
 // ==========================
 
-// Run DB migrations on every request so schema stays current regardless of
-// whether the request comes from an admin page or a REST/GraphQL call by an insured user.
+// Run DB migrations and role cleanups on every plugin upgrade regardless of
+// whether the request comes from an admin page or a REST/GraphQL call.
 add_action( 'plugins_loaded', function() {
     $stored_ver = get_option( 'maljani_db_version', '0' );
     if ( version_compare( $stored_ver, MALJANI_VERSION, '<' ) ) {
         require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-activator.php';
-        global $wpdb;
-        $table_name = $wpdb->prefix . 'policy_sale';
-        // Create table if missing, then migrate any absent columns.
+        // Create tables if missing, migrate absent columns, and remove deprecated insurer role.
         Maljani_Activator::activate();
+        remove_role( 'insurer' );
         update_option( 'maljani_db_version', MALJANI_VERSION );
     }
 }, 5 );
+
+// Strip deprecated roles from all WordPress core role pickers.
+add_filter( 'editable_roles', function( $roles ) {
+    unset( $roles['insurer'], $roles['maljani_admin'], $roles['maljani_editor'] );
+    return $roles;
+} );
 
 // Logger and Cache (load first)
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-logger.php';
@@ -48,12 +53,16 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani.php';
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-filter.php';
 // Réglages du plugin
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-settings.php';
+// Insurer age bands (TICK-07)
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-age-bands.php';
 //maljani sales page
 require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-sales-page.php';
 //management of policy sals
 require_once plugin_dir_path( __FILE__ ) . 'admin/class-maljani-policy-sales.php';
 //add admin menu
 require_once plugin_dir_path( __FILE__ ) . 'admin/class-maljani-admin-menu.php';
+// Custom Insurer Profiles manager (list + custom add/edit form)
+require_once plugin_dir_path( __FILE__ ) . 'admin/class-maljani-insurers-admin.php';
 // data transfer export/import
 require_once plugin_dir_path( __FILE__ ) . 'admin/class-maljani-data-transfer.php';
 new Maljani_Data_Transfer();
@@ -75,6 +84,8 @@ require_once plugin_dir_path( __FILE__ ) . 'includes/class-maljani-graphql-auth.
 
 // API & Payment Integration
 require_once plugin_dir_path(__FILE__) . 'includes/api/class-maljani-api-endpoints.php';
+// Insurer Requirements (wp_tick_insurer_requirements) & tick/v1 REST APIs
+require_once plugin_dir_path(__FILE__) . 'includes/class-tick-insurer-requirements.php';
 
 // In-app user notifications (status changes, reminders, cover-expiry)
 require_once plugin_dir_path(__FILE__) . 'includes/class-maljani-user-notifications.php';
@@ -122,36 +133,33 @@ register_activation_hook(__FILE__, function() {
         'maljani_client_dashboard' => true
     ]);
 
-    // Role: Insurer (existing)
-    add_role('insurer', 'Insurer', [
-        'read' => true,
-        'review_maljani_policies' => true
+    // Underwriters are corporate profiles (insurer_profile CPT), not WordPress users.
+    remove_role('insurer');
+    remove_role('maljani_editor');
+    remove_role('maljani_admin');
+
+    // Role: TIC-Kenya Operations Agent
+    add_role('tick_ops_agent', 'TIC-Kenya Operations Agent', [
+        'read'                      => true,
+        'edit_maljani_policies'     => true,
+        'activate_maljani_policies' => true,
     ]);
 
-    // Role: TIC-Kenya Editor / Moderator
-    add_role('maljani_editor', 'TIC-Kenya Editor', [
-        'read' => true,
-        'edit_maljani_policies' => true // Can perform initial reviews and forward to insurer
-    ]);
-
-    // Role: TIC-Kenya Admin
-    add_role('maljani_admin', 'TIC-Kenya Admin', [
-        'read' => true,
-        'edit_maljani_policies' => true,
-        'manage_maljani_agencies' => true,
+    // Role: TIC-Kenya Finance Officer
+    add_role('tick_finance', 'TIC-Kenya Finance Officer', [
+        'read'                    => true,
         'manage_maljani_payments' => true,
-        'activate_maljani_policies' => true // Can perform final activation and doc uploads
     ]);
 
     // Role: TIC-Kenya Super Admin
     add_role('maljani_super_admin', 'TIC-Kenya Super Admin', [
-        'read' => true,
-        'edit_maljani_policies' => true,
-        'manage_maljani_agencies' => true,
-        'manage_maljani_payments' => true,
+        'read'                      => true,
+        'edit_maljani_policies'     => true,
+        'manage_maljani_agencies'   => true,
+        'manage_maljani_payments'   => true,
         'activate_maljani_policies' => true,
-        'manage_maljani_roles' => true, // Can assign our custom roles to WP users
-        'manage_options' => true // Can access general WP settings if needed
+        'manage_maljani_roles'      => true, // Can assign our custom roles to WP users
+        'manage_options'            => true  // Can access general WP settings if needed
     ]);
 
     // Also grant super admin powers to actual WordPress Administrators
@@ -172,6 +180,8 @@ register_deactivation_hook(__FILE__, function() {
     remove_role('insurer');
     remove_role('maljani_editor');
     remove_role('maljani_admin');
+    remove_role('tick_ops_agent');
+    remove_role('tick_finance');
     remove_role('maljani_super_admin');
     
     $admin_role = get_role('administrator');

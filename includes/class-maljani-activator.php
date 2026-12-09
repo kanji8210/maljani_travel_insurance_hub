@@ -206,8 +206,80 @@ class Maljani_Activator {
             'delete_posts' => false,
         ]);
 
+        // Ensure wp_tick_insurer_requirements table exists
+        if (class_exists('Tick_Insurer_Requirements')) {
+            Tick_Insurer_Requirements::create_table();
+        }
+
+        // Register strict TIC-Kenya role set and clean up deprecated roles.
+        self::sync_strict_roles();
+
         // Migration: add columns that may be missing on existing installs
         self::run_migrations($wpdb, $table_name);
+    }
+
+    /**
+     * Ensure strictly the TIC-Kenya Team (Super Admin, tick_ops_agent, tick_finance),
+     * Agencies (agent), and Clients (insured) roles exist, and strip deprecated roles.
+     */
+    public static function sync_strict_roles() {
+        // Ensure TIC-Kenya Team roles exist
+        if (!get_role('maljani_super_admin')) {
+            add_role('maljani_super_admin', 'TIC-Kenya Super Admin', [
+                'read'                      => true,
+                'edit_maljani_policies'     => true,
+                'manage_maljani_agencies'   => true,
+                'manage_maljani_payments'   => true,
+                'activate_maljani_policies' => true,
+                'manage_maljani_roles'      => true,
+                'manage_options'            => true,
+            ]);
+        }
+        if (!get_role('tick_ops_agent')) {
+            add_role('tick_ops_agent', 'TIC-Kenya Operations Agent', [
+                'read'                      => true,
+                'edit_maljani_policies'     => true,
+                'activate_maljani_policies' => true,
+            ]);
+        }
+        if (!get_role('tick_finance')) {
+            add_role('tick_finance', 'TIC-Kenya Finance Officer', [
+                'read'                    => true,
+                'manage_maljani_payments' => true,
+            ]);
+        }
+
+        // Migrate legacy maljani_editor / maljani_admin users to tick_ops_agent before removing old roles
+        foreach (['maljani_editor', 'maljani_admin'] as $legacy_staff_role) {
+            $staff_users = get_users(['role' => $legacy_staff_role, 'fields' => 'ID']);
+            foreach ((array) $staff_users as $uid) {
+                $u = new WP_User((int) $uid);
+                if ($u->exists()) {
+                    $u->remove_role($legacy_staff_role);
+                    if (!in_array('maljani_super_admin', (array) $u->roles, true) && !in_array('administrator', (array) $u->roles, true)) {
+                        $u->add_role('tick_ops_agent');
+                    }
+                }
+            }
+            remove_role($legacy_staff_role);
+        }
+
+        // Strip deprecated 'insurer' role from any existing users and delete the role.
+        self::cleanup_deprecated_insurer_role();
+    }
+
+    /**
+     * Strip the deprecated 'insurer' role from any existing users and delete the role.
+     */
+    public static function cleanup_deprecated_insurer_role() {
+        $legacy_users = get_users(['role' => 'insurer', 'fields' => 'ID']);
+        foreach ((array) $legacy_users as $uid) {
+            $u = new WP_User((int) $uid);
+            if ($u->exists()) {
+                $u->remove_role('insurer');
+            }
+        }
+        remove_role('insurer');
     }
 
     /**
@@ -215,6 +287,12 @@ class Maljani_Activator {
      * dbDelta does not ALTER existing columns, so we do it manually.
      */
     public static function run_migrations($wpdb, $table_name) {
+        self::sync_strict_roles();
+
+        if (class_exists('Tick_Insurer_Requirements')) {
+            Tick_Insurer_Requirements::create_table();
+        }
+
         $columns = $wpdb->get_col("DESCRIBE `$table_name`", 0);
 
         if (!in_array('agency_comm_disputed_note', $columns)) {

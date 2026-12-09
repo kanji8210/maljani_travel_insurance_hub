@@ -591,6 +591,25 @@ class Maljani_GraphQL_Auth {
                     throw new \GraphQL\Error\UserError(__('No premium found for these dates.', 'maljani'));
                 }
 
+                // Age bands (TICK-07): adjust each traveller's price by the insurer's age bands.
+                // $premium becomes the group's average per-person price, so premium x passengers,
+                // fees and commissions below keep working unchanged.
+                if (class_exists('Maljani_Age_Bands')) {
+                    $traveller_dobs = array_merge(
+                        [$input['insuredDob'] ?? ''],
+                        array_map(function ($d) { return is_array($d) ? ($d['dob'] ?? '') : ''; }, $dependants)
+                    );
+                    $priced = Maljani_Age_Bands::price_travellers($policy_id, (float) $premium, $traveller_dobs, $passengers, $input['departure']);
+                    if (!empty($priced['not_covered'])) {
+                        ob_end_clean();
+                        throw new \GraphQL\Error\UserError(sprintf(
+                            __('This plan\'s insurer does not cover travellers aged %s. Please choose another plan.', 'maljani'),
+                            implode(', ', array_unique(array_filter($priced['not_covered'], 'is_int')))
+                        ));
+                    }
+                    $premium = $priced['per_person'];
+                }
+
                 // Fee logic mirror
                 $calc_fee = function($type_key, $val_key, $legacy_pct_key, $base) use ($policy_id) {
                     $type = get_post_meta($policy_id, $type_key, true) ?: 'percent';
@@ -639,8 +658,12 @@ class Maljani_GraphQL_Auth {
                     ? round($premium * $passengers, 2)
                     : round(($premium * $passengers) + $service_fee_amount, 2);
 
+                // Walk-in (non-agent) sales are credited to the default walk-in agency from Settings,
+                // which earns the plan's agency commission exactly as an agent sale would.
+                $walkin_agency_id = $is_agent ? 0 : Maljani_Settings::get_walkin_agency_id();
+
                 $agent_comm_amount = 0;
-                if ($is_agent) {
+                if ($is_agent || $walkin_agency_id) {
                     $agent_comm_amount = $calc_fee('_policy_agency_comm_type', '_policy_agency_comm_value', '_policy_agency_comm_pct', $premium);
                 }
 
@@ -689,7 +712,7 @@ class Maljani_GraphQL_Auth {
                     'agent_name' => $current_user->display_name ?: 'System',
                     'agent_contact_name' => sanitize_text_field($input['agentContactName'] ?? ''),
                     'agent_contact_details' => sanitize_text_field($input['agentContactDetails'] ?? ''),
-                    'agency_id' => $is_agent ? $this->resolve_agency_id(get_current_user_id()) : null,
+                    'agency_id' => $is_agent ? $this->resolve_agency_id(get_current_user_id()) : ($walkin_agency_id ?: null),
                     'amount_paid' => $amount_tot_client,
                     'service_fee_amount' => $service_fee_amount,
                     'maljani_commission_amount' => $maljani_comm_amount,
@@ -823,7 +846,7 @@ class Maljani_GraphQL_Auth {
 
                 $current_user = wp_get_current_user();
                 $roles = (array) $current_user->roles;
-                $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies');
+                $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies') || current_user_can('manage_maljani_payments');
                 $can_see_portal = $is_staff || in_array('agent', $roles, true);
 
                 global $wpdb;
@@ -1594,8 +1617,9 @@ class Maljani_GraphQL_Auth {
                     throw new \GraphQL\Error\UserError('You must be logged in.');
                 }
                 $user = wp_get_current_user();
-                if (!in_array('agent', (array) $user->roles) && !in_array('administrator', (array) $user->roles)) {
-                    throw new \GraphQL\Error\UserError('Agency access required.');
+                $allowed_dash_roles = ['agent', 'administrator', 'maljani_super_admin', 'tick_ops_agent', 'tick_finance'];
+                if (!array_intersect($allowed_dash_roles, (array) $user->roles)) {
+                    throw new \GraphQL\Error\UserError('Agency or TIC-Kenya team access required.');
                 }
 
                 global $wpdb;
@@ -1630,7 +1654,7 @@ class Maljani_GraphQL_Auth {
                 ] : null;
 
                 // All sales for this agent (or all sales for admin/operations staff)
-                $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies');
+                $is_staff = current_user_can('manage_options') || current_user_can('edit_maljani_policies') || current_user_can('manage_maljani_payments');
                 if ($is_staff) {
                     $sales = $wpdb->get_results("SELECT * FROM {$sale_table} ORDER BY created_at DESC LIMIT 500");
                 } else {
@@ -1797,8 +1821,9 @@ class Maljani_GraphQL_Auth {
                 }
 
                 $user = wp_get_current_user();
-                if (!in_array('agent', (array) $user->roles) && !in_array('administrator', (array) $user->roles)) {
-                    throw new \GraphQL\Error\UserError('Agent access required.');
+                $allowed_settings_roles = ['agent', 'administrator', 'maljani_super_admin', 'tick_ops_agent', 'tick_finance'];
+                if (!array_intersect($allowed_settings_roles, (array) $user->roles)) {
+                    throw new \GraphQL\Error\UserError('Agent or TIC-Kenya team access required.');
                 }
 
                 $fee_type = get_user_meta($user_id, 'maljani_agent_display_fee_type', true);
@@ -1837,8 +1862,9 @@ class Maljani_GraphQL_Auth {
                 }
 
                 $user = wp_get_current_user();
-                if (!in_array('agent', (array) $user->roles) && !in_array('administrator', (array) $user->roles)) {
-                    throw new \GraphQL\Error\UserError('Agent access required.');
+                $allowed_settings_roles = ['agent', 'administrator', 'maljani_super_admin', 'tick_ops_agent', 'tick_finance'];
+                if (!array_intersect($allowed_settings_roles, (array) $user->roles)) {
+                    throw new \GraphQL\Error\UserError('Agent or TIC-Kenya team access required.');
                 }
 
                 $fee_type = sanitize_text_field($input['additionalFeeType'] ?? 'fixed');
