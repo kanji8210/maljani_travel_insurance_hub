@@ -6,6 +6,9 @@ class Maljani_Admin_Menu {
 
     public function __construct() {
         add_action( 'admin_menu', [ $this, 'register_menu' ] );
+        // Runs after every other class has added its submenu items (CRM, chat, claims, CPTs).
+        add_action( 'admin_menu', [ $this, 'organize_menu' ], 999 );
+        add_action( 'admin_head', [ $this, 'menu_heading_css' ] );
         add_action( 'admin_head', [ $this, 'inject_favicon_and_menu_icon_css' ] );
         add_action( 'login_head', [ $this, 'inject_favicon_and_menu_icon_css' ] );
         add_action( 'wp_head',    [ $this, 'inject_frontend_favicon' ], 1 );
@@ -57,6 +60,99 @@ class Maljani_Admin_Menu {
         $favicon = esc_url( $this->favicon_url() );
         echo "<link rel='shortcut icon' type='image/png' href='{$favicon}'>\n";
         echo "<link rel='icon' type='image/png' href='{$favicon}'>\n";
+    }
+
+    /**
+     * Phase A menu clean-up (TICK-03): groups the flat TIC-Kenya submenu under headings
+     * removes test pages and Sales Moderation from the menu. Only order, headings and the first item's label change;
+     * every page keeps its slug and URL, and capabilities are untouched.
+     */
+    public function organize_menu() {
+        global $submenu;
+
+        // Test / legacy pages removed from the menu (the code stays until a later clean-up).
+        remove_submenu_page( 'maljani_travel', 'maljani_diagnostic' );            // old French "Diagnostic Vente"
+        remove_submenu_page( 'edit.php?post_type=policy', 'maljani-style-test' ); // "Style Test"
+        // Sales Moderation is retired in favour of CRM. Its URL still works as a fallback for
+        // manual payment confirmation until that action moves into CRM (Phase B).
+        remove_submenu_page( 'maljani_travel', 'maljani_moderation' );
+
+        if ( empty( $submenu['maljani_travel'] ) ) {
+            return;
+        }
+
+        // Heading => slugs in order. Who sees each page is still decided by that page's own
+        // capability (Finance = manage_maljani_payments, which Maljani Editors don't have).
+        $groups = [
+            ''           => [ 'maljani_travel' ],
+            'Operations' => [ 'maljani-crm', 'policy_sales', 'maljani-claims', 'maljani-live-chat' ],
+            'Catalog'    => [ 'edit.php?post_type=insurer_profile', 'edit.php?post_type=policy', 'edit-tags.php?taxonomy=policy_region&post_type=policy', 'edit-tags.php?taxonomy=policy_type&post_type=policy' ],
+            'Finance'    => [ 'maljani_payments_admin' ],
+            'People'     => [ 'maljani_agencies_admin', 'maljani_users_agencies', 'maljani_clients_admin', 'maljani_users_clients', 'maljani_users_maljani_team', 'maljani_roles_admin' ],
+            'System'     => [ 'maljani_settings', 'maljani_pages_admin', 'maljani_diagnostics', 'maljani_database_tools', 'maljani_data_transfer' ],
+        ];
+
+        // Index existing items by slug (index 2 of each submenu entry).
+        $by_slug = [];
+        foreach ( $submenu['maljani_travel'] as $item ) {
+            $by_slug[ $item[2] ] = $item;
+        }
+
+        // The auto-added first item repeats the top-level label; call it Dashboard.
+        if ( isset( $by_slug['maljani_travel'] ) ) {
+            $by_slug['maljani_travel'][0] = 'Dashboard';
+        }
+
+        $ordered       = [];
+        $visible_count = 0; // items this user can open, so a heading is never the first entry
+        foreach ( $groups as $heading => $slugs ) {
+            $group_items = [];
+            $group_visible = 0;
+            foreach ( $slugs as $slug ) {
+                if ( isset( $by_slug[ $slug ] ) ) {
+                    $group_items[] = $by_slug[ $slug ];
+                    if ( current_user_can( $by_slug[ $slug ][1] ) ) {
+                        $group_visible++;
+                    }
+                    unset( $by_slug[ $slug ] );
+                }
+            }
+            // Show a heading only when this user can see something under it and it isn't first:
+            // WordPress points the top-level link at the first entry the user can open.
+            if ( $heading !== '' && $group_visible > 0 && $visible_count > 0 ) {
+                // Non-clickable heading row; styled and disabled in menu_heading_css().
+                $ordered[] = [ '<span class="mj-menu-heading">' . esc_html( $heading ) . '</span>', 'read', 'mj-heading-' . sanitize_key( $heading ), $heading ];
+            }
+            $ordered       = array_merge( $ordered, $group_items );
+            $visible_count += $group_visible;
+        }
+
+        // Anything not listed above (e.g. a page added later) keeps showing, at the end.
+        foreach ( $by_slug as $item ) {
+            $ordered[] = $item;
+        }
+
+        $submenu['maljani_travel'] = array_values( $ordered );
+    }
+
+    /** Styles the group headings and makes them non-clickable. */
+    public function menu_heading_css(): void {
+        echo "<style>
+#adminmenu #toplevel_page_maljani_travel .wp-submenu a[href*='page=mj-heading-'] {
+    pointer-events: none;
+    cursor: default;
+    margin-top: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255,255,255,0.12);
+}
+#adminmenu #toplevel_page_maljani_travel .wp-submenu .mj-menu-heading {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    opacity: .6;
+}
+</style>\n";
     }
 
     public function register_menu() {
