@@ -27,10 +27,13 @@ class Maljani_CRM_Admin {
     }
 
     public function enqueue_assets($hook) {
-        if ($hook !== 'toplevel_page_maljani-crm') return;
-        wp_enqueue_style('maljani-crm-admin', plugin_dir_url(__FILE__) . 'css/maljani-crm-admin.css', [], time());
-        wp_enqueue_script('maljani-crm-admin', plugin_dir_url(__FILE__) . 'js/maljani-crm-admin.js', ['jquery'], time(), true);
-        wp_localize_script('maljani-crm-admin', 'maljaniCrmParams', [
+        // CRM Hub is a submenu page, so its hook is "<parent>_page_maljani-crm", never "toplevel_page_...".
+        // The old check never matched, so maljaniCrmParams was undefined and every button failed silently.
+        if (substr((string) $hook, -strlen('_page_maljani-crm')) !== '_page_maljani-crm') return;
+        // admin/css/maljani-crm-admin.css and admin/js/maljani-crm-admin.js do not exist; the page's script is inline.
+        // Attach the settings to jQuery, which the inline script already needs.
+        wp_enqueue_script('jquery');
+        wp_localize_script('jquery', 'maljaniCrmParams', [
             'rest_url' => esc_url_raw(rest_url('maljani-crm/v1')),
             'ajax_url' => admin_url('admin-ajax.php'),
             'nonce' => wp_create_nonce('wp_rest'),
@@ -51,79 +54,152 @@ class Maljani_CRM_Admin {
             ORDER BY p.updated_at DESC LIMIT 50
         ");
 
-        echo '<div class="wrap maljani-crm-wrap"><h1>Maljani CRM Admin Hub</h1>';
-        echo '<p>Review paid requests, manually enter the customer details on the insurer website, record the insurer-issued policy number, then activate the policy.</p>';
-        echo '<div class="notice notice-info inline"><p><strong>Manual issuance workflow:</strong> 1. Start Processing &rarr; 2. Enter the customer information on the insurer website &rarr; 3. Enter the issued policy number here &rarr; 4. Mark Issued &rarr; 5. Upload final documents and activate.</p></div>';
-        
-        echo '<table class="wp-list-table widefat fixed striped">';
-        echo '<thead><tr><th>ID / Date</th><th>Agency</th><th>Client Name</th><th>Settlement Breakdown</th><th>Status</th><th>Actions</th></tr></thead><tbody>';
-        
+        $status_labels = [
+            'pending_review'       => 'Pending Review',
+            'submitted_to_insurer' => 'Processing',
+            'approved'             => 'Issued',
+            'active'               => 'Active',
+            'verification_ready'   => 'Verification Ready',
+        ];
+        $counts = array_fill_keys(array_keys($status_labels), 0);
+        foreach ((array) $policies as $p) {
+            if (isset($counts[$p->workflow_status])) $counts[$p->workflow_status]++;
+        }
+        $steps = ['pending_review' => 1, 'submitted_to_insurer' => 2, 'approved' => 3, 'active' => 4, 'verification_ready' => 5];
+        ?>
+        <style>
+            .mj-crm { max-width: 1400px; }
+            .mj-crm h1 { font-size: 24px; font-weight: 700; color: #0f172a; margin-bottom: 4px; }
+            .mj-crm .mj-sub { color: #64748b; margin: 0 0 18px; }
+            .mj-crm-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-bottom: 16px; }
+            .mj-crm-stat { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 14px 16px; cursor: pointer; transition: border-color .15s, box-shadow .15s; text-align: left; }
+            .mj-crm-stat:hover, .mj-crm-stat.is-active { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37,99,235,.12); }
+            .mj-crm-stat .n { font-size: 26px; font-weight: 700; color: #0f172a; line-height: 1.1; }
+            .mj-crm-stat .l { font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: .04em; margin-top: 4px; }
+            .mj-crm-steps { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; padding: 12px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; font-size: 12px; color: #334155; }
+            .mj-crm-steps span { background: #fff; border: 1px solid #e2e8f0; border-radius: 999px; padding: 4px 10px; }
+            .mj-crm-steps b { color: #2563eb; margin-right: 4px; }
+            .mj-crm-toolbar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
+            .mj-crm-toolbar input[type=search] { min-width: 280px; border-radius: 8px; padding: 6px 10px; }
+            .mj-crm-table-wrap { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
+            .mj-crm-table { width: 100%; border-collapse: collapse; }
+            .mj-crm-table th { background: #f8fafc; text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: #64748b; padding: 10px 14px; border-bottom: 1px solid #e2e8f0; }
+            .mj-crm-table td { padding: 14px; border-bottom: 1px solid #f1f5f9; vertical-align: top; font-size: 13px; color: #0f172a; }
+            .mj-crm-table tr:last-child td { border-bottom: 0; }
+            .mj-crm-table tr:hover td { background: #fafcff; }
+            .mj-crm-muted { color: #64748b; font-size: 12px; }
+            .mj-crm-money { display: grid; grid-template-columns: auto auto; gap: 2px 12px; font-size: 12px; }
+            .mj-crm-money .k { color: #64748b; }
+            .mj-crm-money .v { text-align: right; font-variant-numeric: tabular-nums; }
+            .mj-crm-money .total { font-weight: 700; font-size: 13px; color: #0f172a; }
+            .mj-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+            .mj-pill-pending_review { background: #fff7ed; color: #c2410c; }
+            .mj-pill-submitted_to_insurer { background: #eff6ff; color: #1d4ed8; }
+            .mj-pill-approved { background: #f5f3ff; color: #6d28d9; }
+            .mj-pill-active { background: #ecfdf5; color: #047857; }
+            .mj-pill-verification_ready { background: #f0fdf4; color: #166534; }
+            .mj-pill-other { background: #f1f5f9; color: #475569; }
+            .mj-crm-progress { display: flex; gap: 3px; margin-top: 8px; }
+            .mj-crm-progress i { width: 18px; height: 4px; border-radius: 2px; background: #e2e8f0; }
+            .mj-crm-progress i.on { background: #2563eb; }
+            .mj-crm-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+            .mj-crm-actions .hint { flex-basis: 100%; font-size: 12px; color: #64748b; }
+            .mj-crm-actions input[type=text] { width: 190px; border-radius: 6px; }
+            .mj-crm-empty { padding: 40px; text-align: center; color: #64748b; }
+            #maljani-doc-modal { display: none; position: fixed; inset: 0; background: rgba(15,23,42,.55); z-index: 99999; }
+            #maljani-doc-modal .mj-modal { background: #fff; width: 440px; max-width: calc(100% - 32px); margin: 90px auto; padding: 22px 24px; border-radius: 14px; box-shadow: 0 20px 50px rgba(0,0,0,.25); }
+            #maljani-doc-modal h2 { margin-top: 0; }
+        </style>
+        <div class="wrap maljani-crm-wrap mj-crm">
+            <h1>CRM Hub</h1>
+            <p class="mj-sub">Review paid requests, enter the customer on the insurer website, record the policy number the insurer issues, then activate the policy.</p>
+
+            <div class="mj-crm-stats">
+                <button type="button" class="mj-crm-stat is-active" data-filter="all"><div class="n"><?php echo esc_html(count((array) $policies)); ?></div><div class="l">All in workflow</div></button>
+                <?php foreach ($status_labels as $key => $label) : ?>
+                    <button type="button" class="mj-crm-stat" data-filter="<?php echo esc_attr($key); ?>"><div class="n"><?php echo esc_html($counts[$key]); ?></div><div class="l"><?php echo esc_html($label); ?></div></button>
+                <?php endforeach; ?>
+            </div>
+
+            <div class="mj-crm-steps">
+                <span><b>1</b>Start Processing</span>
+                <span><b>2</b>Enter the customer on the insurer website</span>
+                <span><b>3</b>Record the issued policy number</span>
+                <span><b>4</b>Mark Issued</span>
+                <span><b>5</b>Upload final documents &amp; activate</span>
+            </div>
+
+            <div class="mj-crm-toolbar">
+                <input type="search" id="mj-crm-search" placeholder="Search by client, email, agency or #ID" aria-label="Search requests">
+                <span class="mj-crm-muted">Showing the 50 most recently updated requests.</span>
+            </div>
+
+            <div class="mj-crm-table-wrap">
+            <table class="mj-crm-table">
+                <thead><tr><th>Request</th><th>Client</th><th>Agency</th><th>Settlement</th><th>Status</th><th style="width:34%">Next step</th></tr></thead>
+                <tbody>
+        <?php
         if (empty($policies)) {
-            echo '<tr><td colspan="6">No active policies in the workflow.</td></tr>';
+            echo '<tr><td colspan="6" class="mj-crm-empty">No requests in the workflow yet. Paid requests appear here for processing.</td></tr>';
         } else {
             foreach ($policies as $p) {
-                echo "<tr>";
-                echo "<td>#{$p->id}<br/><small>{$p->updated_at}</small></td>";
+                $id = (int) $p->id;
+                $status = (string) $p->workflow_status;
+                $label = $status_labels[$status] ?? ucwords(str_replace('_', ' ', $status));
+                $pill = isset($status_labels[$status]) ? $status : 'other';
                 $tic_revenue = floatval($p->service_fee_amount ?? 0) + floatval($p->maljani_commission_amount ?? 0);
+                $search = strtolower(implode(' ', ['#' . $id, $p->insured_names, $p->insured_email, $p->agency_name ?: 'direct']));
 
-                echo "<td>" . esc_html($p->agency_name ?: 'Direct/System') . "</td>";
-                echo "<td>" . esc_html($p->insured_names) . "<br/><small>" . esc_html($p->insured_email) . "</small></td>";
-                echo "<td>";
-                echo "<strong>Client Paid:</strong> KES " . esc_html(number_format(floatval($p->amount_paid ?? 0), 2)) . "<br/>";
-                echo "<small>Net to Insurer: KES " . esc_html(number_format(floatval($p->net_to_insurer ?? 0), 2)) . "</small><br/>";
-                echo "<small>TIC Revenue: KES " . esc_html(number_format($tic_revenue, 2)) . "</small>";
+                echo '<tr class="mj-crm-row" data-status="' . esc_attr($status) . '" data-search="' . esc_attr($search) . '">';
+                echo '<td><strong>#' . esc_html($id) . '</strong><br><span class="mj-crm-muted">' . esc_html($p->updated_at) . '</span></td>';
+                echo '<td><strong>' . esc_html($p->insured_names) . '</strong><br><span class="mj-crm-muted">' . esc_html($p->insured_email) . '</span></td>';
+                echo '<td>' . esc_html($p->agency_name ?: 'Direct / System') . '</td>';
+
+                echo '<td><div class="mj-crm-money">';
+                echo '<span class="k total">Client paid</span><span class="v total">KES ' . esc_html(number_format(floatval($p->amount_paid ?? 0), 2)) . '</span>';
+                echo '<span class="k">Net to insurer</span><span class="v">' . esc_html(number_format(floatval($p->net_to_insurer ?? 0), 2)) . '</span>';
+                echo '<span class="k">TIC revenue</span><span class="v">' . esc_html(number_format($tic_revenue, 2)) . '</span>';
                 if (floatval($p->agent_commission_amount ?? 0) > 0) {
-                    echo "<br/><small>Agency Comm: KES " . esc_html(number_format(floatval($p->agent_commission_amount), 2)) . "</small>";
+                    echo '<span class="k">Agency comm.</span><span class="v">' . esc_html(number_format(floatval($p->agent_commission_amount), 2)) . '</span>';
                 }
-                echo "</td>";
-                
-                $status_colors = [
-                    'pending_review' => 'orange',
-                    'submitted_to_insurer' => 'blue',
-                    'approved' => 'purple',
-                    'active' => 'green',
-                    'verification_ready' => 'darkgreen'
-                ];
-                $color = $status_colors[$p->workflow_status] ?? 'gray';
-                $status_labels = [
-                    'pending_review' => 'Pending Review',
-                    'submitted_to_insurer' => 'Processing',
-                    'approved' => 'Issued',
-                    'active' => 'Active',
-                    'verification_ready' => 'Verification Ready',
-                ];
-                $status_label = $status_labels[$p->workflow_status] ?? ucwords(str_replace('_', ' ', $p->workflow_status));
-                
-                echo "<td><span style='background:{$color};color:white;padding:3px 8px;border-radius:3px;font-size:11px;font-weight:bold;'>" . esc_html(strtoupper($status_label)) . "</span></td>";
-                
-                echo "<td>";
-                // Action buttons based on status
-                if ($p->workflow_status === 'pending_review') {
-                    echo "<button class='button button-primary maljani-transition-btn' data-id='{$p->id}' data-target='submitted_to_insurer'>Start Processing</button> ";
-                    echo "<button class='button maljani-transition-btn' data-id='{$p->id}' data-target='draft'>Return to Agency</button>";
-                } elseif ($p->workflow_status === 'submitted_to_insurer') {
-                    echo "<div style='margin-bottom:6px;font-size:12px;max-width:280px;'>Enter the customer details on the insurer website, then record the policy number it issues.</div>";
-                    echo "<input type='text' class='maljani-issued-policy-number' data-id='{$p->id}' value='' placeholder='Insurer policy number' style='width:180px;margin-right:4px;' aria-label='Insurer-issued policy number'>";
-                    echo "<button class='button button-primary maljani-transition-btn' data-id='{$p->id}' data-target='approved'>Mark Issued</button> ";
-                    echo "<button class='button maljani-transition-btn' data-id='{$p->id}' data-target='pending_review'>Needs Clarification</button>";
-                } elseif ($p->workflow_status === 'approved') {
-                    echo "<button class='button button-primary maljani-doc-upload-btn' data-id='{$p->id}'>Upload Final Docs & Activate</button>";
-                } elseif ($p->workflow_status === 'active') {
-                    echo "<button class='button maljani-transition-btn' data-id='{$p->id}' data-target='verification_ready'>Generate Slips</button>";
+                echo '</div></td>';
+
+                echo '<td><span class="mj-pill mj-pill-' . esc_attr($pill) . '">' . esc_html($label) . '</span>';
+                if (isset($steps[$status])) {
+                    echo '<div class="mj-crm-progress" title="Step ' . esc_attr($steps[$status]) . ' of 5">';
+                    for ($s = 1; $s <= 5; $s++) echo '<i class="' . ($s <= $steps[$status] ? 'on' : '') . '"></i>';
+                    echo '</div>';
+                }
+                echo '</td>';
+
+                echo '<td><div class="mj-crm-actions">';
+                if ($status === 'pending_review') {
+                    echo "<button class='button button-primary maljani-transition-btn' data-id='{$id}' data-target='submitted_to_insurer'>Start Processing</button>";
+                    echo "<button class='button maljani-transition-btn' data-id='{$id}' data-target='draft'>Return to Agency</button>";
+                } elseif ($status === 'submitted_to_insurer') {
+                    echo "<span class='hint'>Enter the customer on the insurer website, then record the policy number it issues.</span>";
+                    echo "<input type='text' class='maljani-issued-policy-number' data-id='{$id}' value='' placeholder='Insurer policy number' aria-label='Insurer-issued policy number'>";
+                    echo "<button class='button button-primary maljani-transition-btn' data-id='{$id}' data-target='approved'>Mark Issued</button>";
+                    echo "<button class='button maljani-transition-btn' data-id='{$id}' data-target='pending_review'>Needs Clarification</button>";
+                } elseif ($status === 'approved') {
+                    echo "<button class='button button-primary maljani-doc-upload-btn' data-id='{$id}'>Upload Final Docs &amp; Activate</button>";
+                } elseif ($status === 'active') {
+                    echo "<button class='button maljani-transition-btn' data-id='{$id}' data-target='verification_ready'>Generate Slips</button>";
                 } else {
-                    echo "<button class='button' disabled>Waiting...</button>";
+                    echo "<span class='mj-crm-muted'>Nothing to do</span>";
                 }
-                echo " <a href='" . esc_url(admin_url('admin.php?page=maljani-live-chat&policy_id=' . $p->id)) . "' class='button' title='Message Client'>Message</a>";
-                echo "</td>";
-                echo "</tr>";
+                echo " <a href='" . esc_url(admin_url('admin.php?page=maljani-live-chat&policy_id=' . $id)) . "' class='button' title='Message Client'>Message</a>";
+                echo '</div></td>';
+                echo '</tr>';
             }
+            echo '<tr class="mj-crm-nomatch" style="display:none"><td colspan="6" class="mj-crm-empty">No requests match this filter.</td></tr>';
         }
-        echo '</tbody></table>';
+        echo '</tbody></table></div>';
         
         // Upload Modal
         ?>
-        <div id="maljani-doc-modal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);z-index:99999;">
-            <div style="background:#fff;width:400px;margin:100px auto;padding:20px;border-radius:5px;">
+        <div id="maljani-doc-modal">
+            <div class="mj-modal">
                 <h2>Upload Final Documents</h2>
                 <p>The insurer-issued policy number has been recorded. Upload the documents received from the insurer to activate the policy.</p>
                 <form id="maljani-doc-form" enctype="multipart/form-data">
@@ -145,6 +221,27 @@ class Maljani_CRM_Admin {
         <script>
         // Inline script for transition buttons (will move to external later if complex)
         jQuery(document).ready(function($) {
+            // Status cards filter + search
+            var crmFilter = 'all';
+            function applyCrmFilter() {
+                var q = ($('#mj-crm-search').val() || '').toLowerCase().trim();
+                var shown = 0;
+                $('.mj-crm-row').each(function() {
+                    var ok = (crmFilter === 'all' || $(this).data('status') === crmFilter)
+                        && (!q || String($(this).data('search')).indexOf(q) !== -1);
+                    $(this).toggle(ok);
+                    if (ok) shown++;
+                });
+                $('.mj-crm-nomatch').toggle(shown === 0);
+            }
+            $('.mj-crm-stat').on('click', function() {
+                crmFilter = $(this).data('filter');
+                $('.mj-crm-stat').removeClass('is-active');
+                $(this).addClass('is-active');
+                applyCrmFilter();
+            });
+            $('#mj-crm-search').on('input', applyCrmFilter);
+
             $('.maljani-transition-btn').on('click', function() {
                 var id = $(this).data('id');
                 var target = $(this).data('target');
@@ -178,6 +275,9 @@ class Maljani_CRM_Admin {
                     btn.prop('disabled', false).text('Try Again');
                 });
             });
+
+            $('#maljani-doc-modal').on('click', function(e) { if (e.target === this) $(this).hide(); });
+            $(document).on('keydown', function(e) { if (e.key === 'Escape') $('#maljani-doc-modal').hide(); });
 
             $('.maljani-doc-upload-btn').on('click', function() {
                 $('#maljani-upload-policy-id').val($(this).data('id'));
@@ -217,7 +317,7 @@ class Maljani_CRM_Admin {
         });
         </script>
         <?php
-        echo '</div>';
+        echo '</div>'; // .mj-crm
     }
 
     public function handle_doc_upload() {
