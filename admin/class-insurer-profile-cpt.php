@@ -166,6 +166,7 @@ class Insurer_Profile_CPT {
                 <div class="maljani-tab-link" data-tab="claims">Claims</div>
                 <div class="maljani-tab-link" data-tab="links">External Links</div>
                 <div class="maljani-tab-link" data-tab="api" style="color:#0ea5e9">API & Payment</div>
+                <div class="maljani-tab-link" data-tab="plans">Plans</div>
             </div>
 
             <!-- Tab: Basic -->
@@ -305,6 +306,11 @@ class Insurer_Profile_CPT {
                     <p class="description">Stored for future insurer-facing payment workflows. Current Pesapal checkout collects into TIC-Kenya's configured merchant account.</p>
                 </div>
             </div>
+
+            <!-- Tab: Plans (read-only list of plans linked to this insurer) -->
+            <div id="tab-plans" class="maljani-tab-content">
+                <?php $this->render_plans_tab($post); ?>
+            </div>
         </div>
 
         <script>
@@ -427,6 +433,91 @@ class Insurer_Profile_CPT {
         })( jQuery );
         </script>
         <?php
+    }
+
+    /**
+     * Read-only list of plans (policy posts) whose _policy_insurer points at this insurer.
+     * TICK-07 Tab 4. Changes no data.
+     */
+    private function render_plans_tab($post) {
+        if (empty($post->ID) || $post->post_status === 'auto-draft') {
+            echo '<p class="description">Save this insurer first, then link plans to it from each plan\'s Insurer field.</p>';
+            return;
+        }
+
+        $plans = get_posts([
+            'post_type'   => 'policy',
+            'post_status' => ['publish', 'draft', 'pending', 'private'],
+            'numberposts' => -1,
+            'orderby'     => 'title',
+            'order'       => 'ASC',
+            'meta_query'  => [[
+                'key'     => '_policy_insurer',
+                'value'   => (string) $post->ID,
+                'compare' => '=',
+            ]],
+        ]);
+
+        $add_url = admin_url('post-new.php?post_type=policy');
+        echo '<p style="display:flex;justify-content:space-between;align-items:center;margin:0 0 12px;">';
+        echo '<span><strong>' . count($plans) . '</strong> plan(s) linked to this insurer.</span>';
+        echo '<a class="button" href="' . esc_url($add_url) . '">Add new plan</a>';
+        echo '</p>';
+
+        if (empty($plans)) {
+            echo '<p class="description">No plans are linked yet. Open a plan and choose this insurer in its Insurer field.</p>';
+            return;
+        }
+
+        echo '<table class="widefat striped"><thead><tr>';
+        echo '<th>Plan</th><th>Status</th><th>Region(s)</th><th>Type</th><th>Price range</th><th>Aggregator comm.</th><th>Agency comm.</th><th></th>';
+        echo '</tr></thead><tbody>';
+
+        foreach ($plans as $plan) {
+            $regions = wp_get_post_terms($plan->ID, 'policy_region', ['fields' => 'names']);
+            $types   = wp_get_post_terms($plan->ID, 'policy_type',   ['fields' => 'names']);
+            $currency = get_post_meta($plan->ID, '_policy_currency', true) ?: 'KES';
+
+            $brackets = get_post_meta($plan->ID, '_policy_day_premiums', true);
+            $range = '&mdash;';
+            if (is_array($brackets) && !empty($brackets)) {
+                $amounts = array_filter(array_map(function ($b) {
+                    return isset($b['premium']) ? floatval($b['premium']) : null;
+                }, $brackets), function ($v) { return $v !== null; });
+                if (!empty($amounts)) {
+                    $min = min($amounts);
+                    $max = max($amounts);
+                    $range = esc_html($currency . ' ' . number_format($min, 2));
+                    if ($max > $min) {
+                        $range .= ' &ndash; ' . esc_html(number_format($max, 2));
+                    }
+                    $range .= ' <small>(' . count($brackets) . ' brackets)</small>';
+                }
+            }
+
+            $fmt_comm = function ($type_key, $val_key, $legacy_key) use ($plan) {
+                $type = get_post_meta($plan->ID, $type_key, true) ?: 'percent';
+                $val  = get_post_meta($plan->ID, $val_key, true);
+                if ($val === '') $val = get_post_meta($plan->ID, $legacy_key, true);
+                if ($val === '' || $val === false) return '&mdash;';
+                return $type === 'fixed'
+                    ? esc_html('Fixed ' . number_format(floatval($val), 2))
+                    : esc_html(rtrim(rtrim(number_format(floatval($val), 2), '0'), '.') . '%');
+            };
+
+            echo '<tr>';
+            echo '<td><strong>' . esc_html(get_the_title($plan)) . '</strong></td>';
+            echo '<td>' . esc_html(ucfirst($plan->post_status)) . '</td>';
+            echo '<td>' . esc_html(is_wp_error($regions) || empty($regions) ? '—' : implode(', ', $regions)) . '</td>';
+            echo '<td>' . esc_html(is_wp_error($types) || empty($types) ? '—' : implode(', ', $types)) . '</td>';
+            echo '<td>' . $range . '</td>';
+            echo '<td>' . $fmt_comm('_policy_aggregator_comm_type', '_policy_aggregator_comm_value', '_policy_aggregator_comm_pct') . '</td>';
+            echo '<td>' . $fmt_comm('_policy_agency_comm_type', '_policy_agency_comm_value', '_policy_agency_comm_pct') . '</td>';
+            echo '<td><a href="' . esc_url(get_edit_post_link($plan->ID)) . '">Edit</a></td>';
+            echo '</tr>';
+        }
+
+        echo '</tbody></table>';
     }
 
     public function save_meta_boxes($post_id) {
